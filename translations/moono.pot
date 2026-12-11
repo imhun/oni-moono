@@ -545,6 +545,36 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GPU.INTEGRATED"
 msgid "integrated"
 msgstr ""
 
+#. Row title (render-scale)
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.TITLE"
+msgid "Render scale"
+msgstr ""
+
+#. The line under the title (render-scale)
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.EFFECT"
+msgid "Renders below the window's resolution for more FPS, with softer edges."
+msgstr ""
+
+#. Tooltip: how it works (render-scale)
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.DETAIL"
+msgid "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart."
+msgstr ""
+
+#. A choice on the row's button (shown in capitals) and in its tooltip (render-scale)
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.1"
+msgid "Native (100%)"
+msgstr ""
+
+#. A choice on the row's button (shown in capitals) and in its tooltip (render-scale)
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_75"
+msgid "Balanced (75%)"
+msgstr ""
+
+#. A choice on the row's button (shown in capitals) and in its tooltip (render-scale)
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_5"
+msgid "Performance (50%)"
+msgstr ""
+
 #. Row title (dxgi)
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DXGI.TITLE"
 msgid "Present through Direct3D on Windows"

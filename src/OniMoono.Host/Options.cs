@@ -97,6 +97,9 @@ namespace OniMoono.Host
         /// choice and where it came from (RendererSource).
         public string? Renderer;
         public string RendererSource = "";
+        /// --render-scale 0.25..1.0：游戏内部渲染目标相对窗口的比例；未指定时为 null
+        /// （Intel macOS 默认 0.75，其他平台默认 1.0）。
+        public float? RenderScale;
         /// Diagnostics (--vulkan-validation, or ONI_VULKAN_VALIDATION=1): the Khronos validation
         /// layer on the Vulkan device, its messages in the log.
         public bool VulkanValidation;
@@ -422,6 +425,18 @@ namespace OniMoono.Host
                             return false;
                         }
                         break;
+                    case "--render-scale":
+                    {
+                        var value = args[++i];
+                        if (!float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
+                            || scale is < 0.25f or > 1f)
+                        {
+                            Console.Error.WriteLine($"--render-scale takes 0.25 through 1.0, not {value}");
+                            return false;
+                        }
+                        o.RenderScale = scale;
+                        break;
+                    }
                     case "--vulkan-validation": o.VulkanValidation = true; break;
                     case "--d3d11-debug": o.D3d11Debug = true; break;
                     case "--dxgi":
@@ -625,7 +640,7 @@ namespace OniMoono.Host
                         break;
                     default:
                         Console.Error.WriteLine($"Unknown option {args[i]}");
-                        Console.Error.WriteLine($"usage: OniMoono [--game DIR] [--log FILE] [--run-home DIR] [--load-save PATH] [--headless] [--batchmode] [--frames N] [--native-override NAME=PATH] [--trace-exceptions] [--gl-debug] [--background] [--no-focus] [--allow-multiple] [--no-forward] [--splash moo|none] [--log-pointer-hits] [--vsync-count N] [--gpu-profile] [--no-bindless] [--bindless] [--no-ui-reorder] [--input FRAME:ACTION[:ARGS]] [--input-file PATH] [--frame-stats] [--log-paths hidden|full] [--gpu default|discrete|integrated] [--renderer auto|vulkan|opengl|d3d11|metal] [--vulkan-validation] [--d3d11-debug] [--dxgi on|off] [--stall-repeats on|off] [--gc fast|low-memory] [--auto-hdr follow|on|off] [--sandbox off|relaxed|standard|strict] [--sandbox-present-game] [--sandbox-revoke] [--launcher on|off] [--install-versioned [ROOT]] [--crash-dumps on|off|full] [--crash-dialog on|off] [--no-tweaks-menu] [--max-frame-rate N[:FRAMES]] [--dump-render-textures FRAME:DIR] [-screen-width W] [-screen-height H] [-screen-fullscreen 0|1] [-window-mode exclusive|borderless|windowed] [-monitor N] [-logFile PATH] [other Unity player arguments, passed to the game] [--check-types] [--check-tweaks check|review|declare [--tweak-listings DIR]] [--check-steam check|write] [--game-tweak NAME|-NAME|all|exact|none] [--check-assets [--list-data-scripts FILE]] [--check-bind] [--check-shaders] [--device-scenes DIR] [--check-natives [--native-arch x86_64|arm64] [--native-dir DIR]] [--dump-shader NAME:DIR] [--capture FRAME:PATH[:SCALE]] [--probe-ui FRAME:X,Y] [--dump-ui FRAME:PATH] [--dump-ui-vertices PATH-SUBSTRING] [--dump-hierarchy FRAME:PATH] [--report-builtin-assets FILE] [--dump-component FRAME:PATH|TYPE] [--game-arg ARG]{TestHookSeam.Usage} [-- STEAM-COMMAND [ARG...]]");
+                        Console.Error.WriteLine($"usage: OniMoono [--game DIR] [--log FILE] [--run-home DIR] [--load-save PATH] [--headless] [--batchmode] [--frames N] [--native-override NAME=PATH] [--trace-exceptions] [--gl-debug] [--background] [--no-focus] [--allow-multiple] [--no-forward] [--splash moo|none] [--log-pointer-hits] [--vsync-count N] [--gpu-profile] [--no-bindless] [--bindless] [--no-ui-reorder] [--input FRAME:ACTION[:ARGS]] [--input-file PATH] [--frame-stats] [--log-paths hidden|full] [--gpu default|discrete|integrated] [--renderer auto|vulkan|opengl|d3d11|metal] [--render-scale 0.25..1.0] [--vulkan-validation] [--d3d11-debug] [--dxgi on|off] [--stall-repeats on|off] [--gc fast|low-memory] [--auto-hdr follow|on|off] [--sandbox off|relaxed|standard|strict] [--sandbox-present-game] [--sandbox-revoke] [--launcher on|off] [--install-versioned [ROOT]] [--crash-dumps on|off|full] [--crash-dialog on|off] [--no-tweaks-menu] [--max-frame-rate N[:FRAMES]] [--dump-render-textures FRAME:DIR] [-screen-width W] [-screen-height H] [-screen-fullscreen 0|1] [-window-mode exclusive|borderless|windowed] [-monitor N] [-logFile PATH] [other Unity player arguments, passed to the game] [--check-types] [--check-tweaks check|review|declare [--tweak-listings DIR]] [--check-steam check|write] [--game-tweak NAME|-NAME|all|exact|none] [--check-assets [--list-data-scripts FILE]] [--check-bind] [--check-shaders] [--device-scenes DIR] [--check-natives [--native-arch x86_64|arm64] [--native-dir DIR]] [--dump-shader NAME:DIR] [--capture FRAME:PATH[:SCALE]] [--probe-ui FRAME:X,Y] [--dump-ui FRAME:PATH] [--dump-ui-vertices PATH-SUBSTRING] [--dump-hierarchy FRAME:PATH] [--report-builtin-assets FILE] [--dump-component FRAME:PATH|TYPE] [--game-arg ARG]{TestHookSeam.Usage} [-- STEAM-COMMAND [ARG...]]");
                         return false;
                 }
                 // Unity's player arguments and stray words among ours, with their values: the

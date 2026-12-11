@@ -2496,6 +2496,13 @@ hand-ported or recompiled, so every Klei visual effect keeps its exact logic, an
 Direct3D 11 devices render the OpenGL device's pixels. Only mods' shaders without SPIR-V U60
 reads are compiled from their GLSL (*Shaders without U60's Vulkan programs* below).
 
+The render-scale option (`--render-scale 0.25..1.0`, settings.json's `"renderScale"`, the Moono
+Tweaks screen's "Render scale" row) scales `Screen.width/height` and the game's render targets
+while the window and Metal/OpenGL drawable stay at native backing-pixel size. Intel macOS
+defaults to 0.75, the measured balance between sharpness and GPU time; other systems default to
+1. The row offers 100%, 75% and 50%, while the launch option keeps the full 0.25–1.0 range for
+performance testing. Input continues through the existing window-to-rendering conversion.
+
 The renderer option (`--renderer auto|vulkan|opengl|d3d11`, settings.json's `renderer`, the
 Moono Tweaks screen's "Renderer" row, which offers auto, Vulkan, Direct3D 11 (Windows only, an
 opt-in) and OpenGL; `Renderers.Open`)
@@ -4678,13 +4685,15 @@ The log has a `game arguments:` line with the list.
 stats and the log's paths come from three places, later ones winning:
 
 1. Built-in defaults: every tweak but `ChangingBehaviour`'s, as `--game-tweak exact`; the moo
-   splash; no frame stats; personal paths hidden in the log.
+   splash; no frame stats; personal paths hidden in the log; native render scale except Intel
+   macOS's balanced 0.75.
 2. The settings file `<persistentDataPath>/oni-moono/settings.json` (`PlayerSettings`). It holds
    only the choices that differ from the defaults, so a default changed by an update reaches
    everyone who has not chosen otherwise. A run home has its own.
 3. The command line (`EffectiveOptions`). Any `--game-tweak` value sets the whole set of tweaks
    for the run (`exact`, `all`, `none`, names, `-NAME`), `--splash moo|none` the splash,
-   `--frame-stats` the frame stats, `--log-paths hidden|full` the log's paths.
+   `--frame-stats` the frame stats, `--log-paths hidden|full` the log's paths, and
+   `--render-scale 0.25..1.0` the render scale.
 
 They are read before the log opens, which needs the last. The start of the log names the file
 and each option with where it came from.

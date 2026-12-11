@@ -29,6 +29,22 @@ Steam launch options:
 "/path/to/oni-moono/out/macos-intel/player/OniMoono" --launcher off -- %command%
 ```
 
+## 渲染缩放
+
+Intel Mac 默认以窗口原生 backing pixels 的 `75%` 渲染，再放大到原生尺寸显示。这样窗口、Metal drawable 和指针映射仍保持原生大小，主要降低游戏渲染目标的 GPU 开销。
+
+可以在以下位置调整：
+
+- Moono Tweaks 或 Moono Launcher 的 `Graphics` 区：`Render scale`
+- `settings.json`：`"renderScale": 0.75`
+- 命令行：`--render-scale 0.25..1.0`
+
+可选档位为 `100%`、`75%` 和 `50%`。Intel Mac 默认 `75%`，其他平台默认 `100%`。命令行优先级高于 `settings.json`，临时对比时可启动为：
+
+```text
+"/path/to/oni-moono/out/macos-intel/player/OniMoono" --launcher off --render-scale 1 -- %command%
+```
+
 ## 前置条件
 
 只需要预先准备：

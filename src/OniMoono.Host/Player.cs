@@ -308,10 +308,12 @@ namespace OniMoono.Host
             var saved = OniMoono.Engine.Platform.ScreenManagerPrefs.Saved(defaults);
             var (width, height, mode) = OniMoono.Engine.Platform.ScreenManagerPrefs.Start(saved, options.ScreenWidth, options.ScreenHeight, options.ScreenFullscreen, options.WindowMode);
             EngineLog.Engine($"window: opens {Size(width, height)} {mode} (from {(saved == defaults.Window ? "PlayerSettings" : "the saved window")}: {Size(saved.Width, saved.Height)} {saved.Mode})");
+            float renderScale = options.RenderScale ?? EffectiveOptions.DefaultRenderScale;
+            if (renderScale != 1f) EngineLog.Engine($"window: render scale {renderScale:0.##}");
             return new OniMoono.Desktop.WindowSettings(EngineConfig.ProductName, width, height, mode)
             {
                 IgnoreUserInput = options.Input.Any || options.Background, DebugContext = options.GlDebug, Monitor = options.Monitor, NoFocus = options.NoFocus,
-                ContextFreeWindow = OperatingSystem.IsWindows() && options.Dxgi != false,
+                ContextFreeWindow = OperatingSystem.IsWindows() && options.Dxgi != false, RenderScale = renderScale,
                 Position = OperatingSystem.IsMacOS() ? OniMoono.Engine.Platform.ScreenManagerPrefs.SavedPosition() : null,
             };
         }

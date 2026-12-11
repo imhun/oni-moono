@@ -28,6 +28,8 @@ namespace OniMoono.Desktop
 
     internal sealed record WindowSettings(string Title, int Width, int Height, FullScreenMode Mode)
     {
+        /// 游戏内部渲染尺寸相对窗口 backing pixels 的比例；1 为原生清晰度。
+        public float RenderScale { get; init; } = 1f;
         /// Development runs driven by scripted input ignore the window's own mouse and keyboard.
         public bool IgnoreUserInput { get; init; }
         /// Diagnostics (--gl-debug): a debug context, whose driver reports errors and
@@ -97,6 +99,7 @@ namespace OniMoono.Desktop
         public bool ContextFreeWindow => presentWindow != null;
 
         readonly bool scripted;
+        readonly float renderScale;
 
         const int GLFW_ANY_PLATFORM = 0x00060000;
         const int GLFW_COCOA_CHDIR_RESOURCES = 0x00051001;
@@ -210,6 +213,7 @@ namespace OniMoono.Desktop
         public GlfwPlatform(WindowSettings settings)
         {
             Api = settings.Api;
+            renderScale = settings.RenderScale;
             Initialize();
             Glfw.DefaultWindowHints();
             bool contextFree = Api == RenderApi.OpenGl && settings.ContextFreeWindow && OperatingSystem.IsWindows();
@@ -490,9 +494,25 @@ namespace OniMoono.Desktop
             => reported.X > 0 && reported.Y > 0 || last.X <= 0 || last.Y <= 0 ? reported : last;
 
         /// What the game renders at (Screen.width/height, Display.renderingWidth/Height): the
-        /// window's framebuffer, or in a fullscreen window the size the game asked for.
-        public int FramebufferWidth => RenderingSize.X;
-        public int FramebufferHeight => RenderingSize.Y;
+        /// window's framebuffer, or in a fullscreen window the size the game asked for, scaled by
+        /// the optional experimental render scale.
+        public int FramebufferWidth => ScaleRenderSize(RenderingSize, renderScale).X;
+        public int FramebufferHeight => ScaleRenderSize(RenderingSize, renderScale).Y;
+
+        internal static int2 ScaleRenderSize(int2 size, float scale)
+            => scale == 1f
+                ? size
+                : new int2(
+                    Math.Max(1, (int)MathF.Round(size.X * scale)),
+                    Math.Max(1, (int)MathF.Round(size.Y * scale)));
+
+        /// `--render-scale`：有效范围为 0.25–1.0；无效或缺失时保持原始尺寸。
+        internal static float ParseRenderScale(string value)
+        {
+            if (!float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale))
+                return 1f;
+            return scale is >= 0.25f and <= 1f ? scale : 1f;
+        }
 
         /// The window's own framebuffer, which the presenter fills with the rendered frame.
         public int WindowFramebufferWidth => framebufferSize.X;

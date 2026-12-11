@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -19,7 +20,7 @@ namespace OniMoono.Host
     /// defaults, so a default that changes in an update (a new tweak among them) reaches every user
     /// who has not chosen otherwise:
     ///
-    ///     { "gameTweaks": { "brain-rate": true, "fast-jobs": false }, "splash": "moo", "frameStats": true, "logPaths": "full", "gpu": "discrete", "renderer": "opengl",
+    ///     { "gameTweaks": { "brain-rate": true, "fast-jobs": false }, "splash": "moo", "frameStats": true, "logPaths": "full", "gpu": "discrete", "renderer": "opengl", "renderScale": 0.75,
     ///       "dxgi": false, "stallRepeats": false, "updateCheck": false, "gc": "low-memory",
     ///       "autoHdr": "on", "sandbox": "strict" }
     ///
@@ -37,6 +38,8 @@ namespace OniMoono.Host
         public string? Gpu;
         /// "auto", "vulkan" or "opengl" (OniMoono.Desktop.Renderers); null when not chosen.
         public string? Renderer;
+        /// 0.25 到 1.0：游戏内部渲染目标相对窗口的比例；未选择时为 null。
+        public float? RenderScale;
         /// Windows: presenting through DXGI (OniMoono.Desktop.Gl.DxgiTarget); null when not chosen.
         public bool? Dxgi;
         /// Windows, DXGI: repeats of the last picture while no frame comes
@@ -136,6 +139,12 @@ namespace OniMoono.Host
                 settings.Renderer = OniMoono.Desktop.Renderers.IsSettingsChoice(value) ? value
                     : throw new FormatException($"renderer \"{value}\" is not one of: {string.Join(", ", OniMoono.Desktop.Renderers.SettingsChoices)}");
             }
+            if (root["renderScale"] is JsonNode renderScale)
+            {
+                var value = renderScale.GetValue<float>();
+                settings.RenderScale = value is >= 0.25f and <= 1f ? value
+                    : throw new FormatException($"renderScale {value} is not between 0.25 and 1.0");
+            }
             if (root["dxgi"] is JsonNode dxgi) settings.Dxgi = dxgi.GetValue<bool>();
             if (root["stallRepeats"] is JsonNode stallRepeats) settings.StallRepeats = stallRepeats.GetValue<bool>();
             if (root["updateCheck"] is JsonNode updateCheck) settings.UpdateCheck = updateCheck.GetValue<bool>();
@@ -181,6 +190,7 @@ namespace OniMoono.Host
             if (LogPaths != null) root["logPaths"] = LogPaths;
             if (Gpu != null) root["gpu"] = Gpu;
             if (Renderer != null) root["renderer"] = Renderer;
+            if (RenderScale != null) root["renderScale"] = RenderScale;
             if (Dxgi != null) root["dxgi"] = Dxgi;
             if (StallRepeats != null) root["stallRepeats"] = StallRepeats;
             if (UpdateCheck != null) root["updateCheck"] = UpdateCheck;
@@ -245,6 +255,13 @@ namespace OniMoono.Host
         public const string DefaultRenderer = OniMoono.Desktop.Renderers.Auto;
         public string Renderer = DefaultRenderer;
         public OptionSource RendererSource;
+        /// 游戏内部渲染分辨率：其他平台使用原生分辨率，Intel macOS 使用实测均衡的 75%。
+        public const float NativeRenderScale = 1f, BalancedRenderScale = 0.75f, PerformanceRenderScale = 0.5f;
+        public static float DefaultRenderScaleFor(bool intelMac) => intelMac ? BalancedRenderScale : NativeRenderScale;
+        public static float DefaultRenderScale =>
+            DefaultRenderScaleFor(OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.X64);
+        public float RenderScale = DefaultRenderScale;
+        public OptionSource RenderScaleSource;
         /// Windows: present through DXGI (on unless chosen otherwise; it falls back to OpenGL's
         /// presentation by itself when it can't start).
         public const bool DefaultDxgi = true;
@@ -305,7 +322,8 @@ namespace OniMoono.Host
             IReadOnlyList<string> commandLineTweaks, string? commandLineSplash, bool commandLineFrameStats, PlayerSettings file,
             string? commandLineLogPaths = null, string? commandLineGpu = null, string? commandLineRenderer = null, bool? commandLineDxgi = null,
             IReadOnlyCollection<string>? offByDefault = null, string? commandLineGc = null, bool? commandLineStallRepeats = null,
-            string? commandLineAutoHdr = null, string? commandLineSandbox = null, bool? commandLineLauncher = null)
+            string? commandLineAutoHdr = null, string? commandLineSandbox = null, bool? commandLineLauncher = null,
+            float? commandLineRenderScale = null)
         {
             var options = new EffectiveOptions(allTweaks, commandLineTweaks);
             foreach (var name in allTweaks)
@@ -326,6 +344,8 @@ namespace OniMoono.Host
             else if (file.Gpu != null) (options.Gpu, options.GpuSource) = (file.Gpu, OptionSource.SettingsFile);
             if (commandLineRenderer != null) (options.Renderer, options.RendererSource) = (commandLineRenderer, OptionSource.CommandLine);
             else if (file.Renderer != null) (options.Renderer, options.RendererSource) = (file.Renderer, OptionSource.SettingsFile);
+            if (commandLineRenderScale != null) (options.RenderScale, options.RenderScaleSource) = (commandLineRenderScale.Value, OptionSource.CommandLine);
+            else if (file.RenderScale != null) (options.RenderScale, options.RenderScaleSource) = (file.RenderScale.Value, OptionSource.SettingsFile);
             if (commandLineDxgi != null) (options.Dxgi, options.DxgiSource) = (commandLineDxgi.Value, OptionSource.CommandLine);
             else if (file.Dxgi != null) (options.Dxgi, options.DxgiSource) = (file.Dxgi.Value, OptionSource.SettingsFile);
             if (commandLineStallRepeats != null) (options.StallRepeats, options.StallRepeatsSource) = (commandLineStallRepeats.Value, OptionSource.CommandLine);
@@ -350,11 +370,12 @@ namespace OniMoono.Host
         public static PlayerSettings Apply(PlayerSettings file, IReadOnlyCollection<string> offByDefault,
             IReadOnlyDictionary<string, bool> tweaks, bool? splashMoo, bool? frameStats, bool? hideLogPaths = null, string? gpu = null, string? renderer = null,
             bool? dxgi = null, bool? updateCheck = null, string? gc = null, bool? stallRepeats = null, string? autoHdr = null, string? sandbox = null,
-            string runningSandbox = DefaultSandbox, bool? launcher = null)
+            string runningSandbox = DefaultSandbox, bool? launcher = null, float? renderScale = null)
         {
             var result = new PlayerSettings
             {
-                Splash = file.Splash, FrameStats = file.FrameStats, LogPaths = file.LogPaths, Gpu = file.Gpu, Renderer = file.Renderer, Dxgi = file.Dxgi,
+                Splash = file.Splash, FrameStats = file.FrameStats, LogPaths = file.LogPaths, Gpu = file.Gpu, Renderer = file.Renderer,
+                RenderScale = file.RenderScale, Dxgi = file.Dxgi,
                 StallRepeats = file.StallRepeats, UpdateCheck = file.UpdateCheck, Gc = file.Gc, AutoHdr = file.AutoHdr,
                 Sandbox = file.Sandbox, Launcher = file.Launcher, UpdateModsBeforePlay = file.UpdateModsBeforePlay,
                 GitHubMirror = file.GitHubMirror,
@@ -370,6 +391,7 @@ namespace OniMoono.Host
             if (hideLogPaths != null) result.LogPaths = (hideLogPaths.Value ? "hidden" : "full") is var logPaths && logPaths == DefaultLogPaths ? null : logPaths;
             if (gpu != null) result.Gpu = gpu == DefaultGpu ? null : gpu;
             if (renderer != null) result.Renderer = renderer == DefaultRenderer ? null : renderer;
+            if (renderScale != null) result.RenderScale = renderScale == DefaultRenderScale ? null : renderScale;
             if (dxgi != null) result.Dxgi = dxgi == DefaultDxgi ? null : dxgi;
             if (stallRepeats != null) result.StallRepeats = stallRepeats == DefaultStallRepeats ? null : stallRepeats;
             if (updateCheck != null) result.UpdateCheck = updateCheck == DefaultUpdateCheck ? null : updateCheck;
@@ -408,6 +430,7 @@ namespace OniMoono.Host
             yield return $"log paths {LogPaths} ({From(LogPathsSource)})";
             yield return $"gpu {Gpu} ({From(GpuSource)})";
             yield return $"renderer {Renderer} ({From(RendererSource)})";
+            yield return $"render scale {RenderScale:0.##} ({From(RenderScaleSource)})";
             yield return $"dxgi {(Dxgi ? "on" : "off")} ({From(DxgiSource)})";
             yield return $"stall repeats {(StallRepeats ? "on" : "off")} ({From(StallRepeatsSource)})";
             yield return $"update check {(UpdateCheck ? "on" : "off")} ({From(UpdateCheckSource)})";

@@ -128,11 +128,18 @@ namespace OniMoono.Host.GameTweaks
         public static string RowKey(TweakInfo row, string part) => Prefix + "ROWS." + Name(row.Id) + "." + part;
         public static string GainKey(TweakGain gain) => Prefix + "GAINS." + gain.Key;
         public static string ChoiceKey(TweakInfo row, string choice) => Prefix + "CHOICES." + Name(row.Id) + "." + Name(choice);
-        static string Name(string id) => id.ToUpperInvariant().Replace('-', '_');
+        static string Name(string id) => id.ToUpperInvariant().Replace('-', '_').Replace('.', '_');
         /// A choice's English: its value with spaces for hyphens ("low-memory": "low memory"),
         /// but where the value alone would not say it (Auto HDR's "follow": "Windows").
         public static string ChoiceEnglish(TweakInfo row, string choice) =>
-            row.Id == GameTweakNames.AutoHdrRow && choice == OniMoono.Host.AutoHdr.Follow ? "Windows" : choice.Replace('-', ' ');
+            row.Id == GameTweakNames.RenderScaleRow ? choice switch
+            {
+                "1" => "Native (100%)",
+                "0.75" => "Balanced (75%)",
+                "0.5" => "Performance (50%)",
+                _ => choice,
+            }
+            : row.Id == GameTweakNames.AutoHdrRow && choice == OniMoono.Host.AutoHdr.Follow ? "Windows" : choice.Replace('-', ' ');
 
         /// Every string, in the screen's order: its labels, then each group, its rows (title,
         /// one-liner, details, choices) and the gains as their tooltips show them; then the

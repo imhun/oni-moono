@@ -23,6 +23,8 @@ The player's options come first, in two sections:
     integrated graphics Direct3D 11 comes first.
   - For laptops with two GPUs, the graphics card the game draws with (default, discrete or
     integrated; default does what the original does).
+  - Render scale: native 100%, balanced 75% or performance 50%. Intel Macs default to the
+    balanced scale; other systems default to native.
   - On Windows, presenting through Direct3D as the original does (on by default).
   - On Windows, [Auto HDR](#auto-hdr) (as Windows' own switch by default).
 - **System**:
@@ -360,6 +362,9 @@ launch options:
   game quits with an error; choose another here or under Renderer in Moono Tweaks if it keeps
   happening. Unity's `-force-glcore`, `-force-opengl` and `-force-vulkan` choose too, and
   `-force-feature-level-11-0` makes Direct3D 11 use feature level 11_0.
+- `--render-scale 0.25..1.0`: the game's internal render resolution relative to the window's
+  native backing pixels. The window and pointer mapping stay at native size. Intel Macs default
+  to 0.75; other systems default to 1.0. The Moono Tweaks row offers 1, 0.75 and 0.5.
 - `--dxgi on|off`: Windows, frames shown through a Direct3D 11 swap chain or through the
   renderer's own presentation (Vulkan's swapchain, OpenGL's SwapBuffers) ([ARCHITECTURE.md](ARCHITECTURE.md#35-rendering), "Presentation on
   Windows").
