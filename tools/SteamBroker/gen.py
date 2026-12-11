@@ -860,12 +860,46 @@ def arm64_stubs(names, slot_of, text_at):
     return bytes(code), starts
 
 
-def write_dylib(names):
-    """A Mach-O dylib (arm64) whose only dependency is libSystem and which has no fixups: the
-    exports are jumps through slots in __DATA (arm64_stubs), found by name through its export
-    trie (LC_DYLD_INFO_ONLY) as dlsym finds them, with a symbol table for the tools. Signed ad
-    hoc as ld64 signs what it links: a code directory of SHA-256 page hashes, no requirements
-    (CS_ADHOC | CS_LINKER_SIGNED); arm64 code without a signature isn't run."""
+def x86_64_stubs(names, slot_of, text_at):
+    """x86_64 code (System V): per export `mov r11, [rip+slot]; test r11, r11; je zero;
+    jmp r11; zero: xor eax, eax; xorps xmm0, xmm0; ret`, then MoonoSteam_Slots (lea rax,
+    [rip+slots]; ret) and MoonoSteam_Count (mov eax, #n; ret)."""
+    code = bytearray()
+    starts = {}
+
+    def rel32(target, end):
+        return struct.pack("<i", target - end)
+
+    for k, name in enumerate(names):
+        starts[name] = len(code)
+        slot = slot_of(k)
+        code += b"\x4c\x8b\x1d" + rel32(slot, text_at + len(code) + 7)
+        code += b"\x4d\x85\xdb"
+        je = len(code)
+        code += b"\x0f\x84\0\0\0\0"
+        code += b"\x41\xff\xe3"
+        zero = text_at + len(code)
+        code[je + 2 : je + 6] = rel32(zero, text_at + je + 6)
+        code += b"\x31\xc0\x0f\x57\xc0\xc3"
+    starts["MoonoSteam_Slots"] = len(code)
+    slots = slot_of(0)
+    code += b"\x48\x8d\x05" + rel32(slots, text_at + len(code) + 7)
+    code += b"\xc3"
+    starts["MoonoSteam_Count"] = len(code)
+    code += b"\xb8" + struct.pack("<I", len(names)) + b"\xc3"
+    return bytes(code), starts
+
+
+CPU_X86_64 = 0x01000007
+CPU_ARM64 = 0x0100000C
+
+
+def write_thin_dylib(names, cpu, cpusubtype, stubs):
+    """A thin Mach-O dylib whose only dependency is libSystem and which has no fixups: the
+    exports are jumps through slots in __DATA, found by name through its export trie
+    (LC_DYLD_INFO_ONLY) as dlsym finds them, with a symbol table for the tools. Signed ad hoc
+    as ld64 signs what it links: a code directory of SHA-256 page hashes, no requirements
+    (CS_ADHOC | CS_LINKER_SIGNED)."""
     import hashlib
 
     align = lambda n, a: (n + a - 1) // a * a
@@ -893,12 +927,12 @@ def write_dylib(names):
         + 16
     )
     text_off = align(32 + sizeof_cmds, 16)
-    code, _ = arm64_stubs(names, lambda k: 0, 0)
+    code, _ = stubs(names, lambda k: 0, 0)
     text_seg_size = align(text_off + len(code), PAGE)
     data_off = text_seg_size
     data_size = 8 * len(names)
     data_seg_size = align(data_size, PAGE)
-    code, starts = arm64_stubs(names, lambda k: data_off + 8 * k, text_off)
+    code, starts = stubs(names, lambda k: data_off + 8 * k, text_off)
     linkedit_off = data_off + data_seg_size
     address = {"_" + n if not n.startswith("_") else n: text_off + at for n, at in starts.items()}
     trie = export_trie({n: address[n] for n in exported})
@@ -938,7 +972,7 @@ def write_dylib(names):
     cmds += lc_str(0xC, struct.pack("<IIII", 24, 2, 0x05110000, 0x10000), libsystem)  # LC_LOAD_DYLIB
     cmds += struct.pack("<IIII", 0x1D, 16, sig_off, sig_size)  # LC_CODE_SIGNATURE
     assert len(cmds) == sizeof_cmds, (len(cmds), sizeof_cmds)
-    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, n_cmds, len(cmds), 0x1 | 0x4 | 0x80 | 0x100000, 0)
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, cpu, cpusubtype, 6, n_cmds, len(cmds), 0x1 | 0x4 | 0x80 | 0x100000, 0)
     out = bytearray(sig_off + sig_size)
     for at, blob in ((0, header + cmds), (text_off, code), (trie_off, trie), (symtab_off, nlist), (strtab_off, strtab)):
         out[at : at + len(blob)] = blob
@@ -978,6 +1012,32 @@ def write_dylib(names):
     blob = struct.pack(">III", 0xFADE0CC0, 12 + 8 + cd_size, 1) + struct.pack(">II", 0, 20) + cd
     out[sig_off : sig_off + len(blob)] = blob
     return bytes(out)
+
+
+def write_dylib(names):
+    """A universal2 Mach-O dylib: the x86_64 and arm64 slices, each page aligned and signed."""
+    slices = [
+        (CPU_X86_64, 3, write_thin_dylib(names, CPU_X86_64, 3, x86_64_stubs)),
+        (CPU_ARM64, 0, write_thin_dylib(names, CPU_ARM64, 0, arm64_stubs)),
+    ]
+    align = 0x4000
+    header = struct.pack(">II", 0xCAFEBABE, len(slices))
+    offset = (len(header) + 20 * len(slices) + align - 1) // align * align
+    entries = []
+    for cpu, subtype, data in slices:
+        entries.append(struct.pack(">IIIII", cpu, subtype, offset, len(data), 14))
+        offset = (offset + len(data) + align - 1) // align * align
+    out = bytearray(offset)
+    out[: len(header)] = header
+    at = len(header)
+    for entry in entries:
+        out[at : at + len(entry)] = entry
+        at += len(entry)
+    for (_, _, data), entry in zip(slices, entries):
+        offset = struct.unpack_from(">I", entry, 8)[0]
+        out[offset : offset + len(data)] = data
+    end = max(struct.unpack_from(">I", entry, 8)[0] + struct.unpack_from(">I", entry, 12)[0] for entry in entries)
+    return bytes(out[:end])
 
 
 def main(args):
