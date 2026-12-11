@@ -114,8 +114,10 @@ macos)
     toolchain rustup
     rustup target add --toolchain "$rust" "$target" > /dev/null
     (cd "$stage" && MACOSX_DEPLOYMENT_TARGET=15.0 RUSTFLAGS="--remap-path-prefix=$stage=/accesskit-c --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=/cargo" \
-        cargo "+$rust" rustc --release --locked --lib --crate-type cdylib --target "$target")
+        cargo "+$rust" rustc --release --locked --lib --crate-type cdylib --target "$target" --target-dir "$stage/target")
     out="$stage/target/$target/release/$lib"
+    # 主机三元组与构建目标相同时，Cargo 使用 target/release 而不是 target/<三元组>/release。
+    [ -f "$out" ] || out="$stage/target/release/$lib"
     # Apple Silicon runs only signed code: the linker's ad-hoc signature, made again after strip.
     codesign --verify "$out" 2> /dev/null || codesign -f -s - "$out"
     codesign --verify --strict "$out"

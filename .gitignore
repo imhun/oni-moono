@@ -4,6 +4,7 @@ obj/
 .vs/
 /out/
 /cache/
+/tmp/
 /.cate/
 
 # e2e fixture saves are not kept in git: tests/e2e/fixtures.json lists them, scripts/fixtures.py
