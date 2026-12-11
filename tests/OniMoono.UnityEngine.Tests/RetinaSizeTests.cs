@@ -41,6 +41,26 @@ namespace OniMoono.Tests
         }
 
         [Fact]
+        public void TheRenderScaleShrinksTheRenderedPixelsButNotTheWindow()
+        {
+            Assert.Equal(new int2(1792, 1061), GlfwPlatform.ScaleRenderSize(new int2(3584, 2122), 0.5f));
+            Assert.Equal(new int2(2688, 1592), GlfwPlatform.ScaleRenderSize(new int2(3584, 2122), 0.75f));
+            Assert.Equal(new int2(1, 1), GlfwPlatform.ScaleRenderSize(new int2(1, 1), 0.5f));
+        }
+
+        [Fact]
+        public void OnlyAValidRenderScaleChangesTheSize()
+        {
+            Assert.Equal(1f, GlfwPlatform.ParseRenderScale(null));
+            Assert.Equal(1f, GlfwPlatform.ParseRenderScale(""));
+            Assert.Equal(1f, GlfwPlatform.ParseRenderScale("0"));
+            Assert.Equal(1f, GlfwPlatform.ParseRenderScale("1.5"));
+            Assert.Equal(1f, GlfwPlatform.ParseRenderScale("not a number"));
+            Assert.Equal(0.5f, GlfwPlatform.ParseRenderScale("0.5"));
+            Assert.Equal(0.75f, GlfwPlatform.ParseRenderScale("0.75"));
+        }
+
+        [Fact]
         public void TheResolutionsAreThePixelSizesThatFitTheDesktopAtItsRate()
         {
             // CoreGraphics' modes in pixels, as a 1x 1920x1080 display at 120 Hz lists them

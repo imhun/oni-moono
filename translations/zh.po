@@ -818,6 +818,30 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDERER.OPENGL"
 msgid "opengl"
 msgstr "opengl"
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.TITLE"
+msgid "Render scale"
+msgstr "渲染缩放"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.EFFECT"
+msgid "Renders below the window's resolution for more FPS, with softer edges."
+msgstr "以低于窗口分辨率的尺寸渲染，提高帧数，但边缘更柔和。"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.DETAIL"
+msgid "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart."
+msgstr "100% 最清晰。Intel Mac 默认使用均衡的 75%。数值越低速度越快。需要重启。"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.1"
+msgid "Native (100%)"
+msgstr "原生 (100%)"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_75"
+msgid "Balanced (75%)"
+msgstr "均衡 (75%)"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_5"
+msgid "Performance (50%)"
+msgstr "性能 (50%)"
+
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DXGI.TITLE"
 msgid "Present through Direct3D on Windows"
 msgstr "Windows 上通过 Direct3D 显示"

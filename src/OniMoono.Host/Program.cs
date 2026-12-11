@@ -212,7 +212,7 @@ namespace OniMoono.Host
                 options.GameTweaks, options.Splash, options.FrameStats, settings, options.LogPaths, options.Gpu, options.Renderer, options.Dxgi,
                 GameTweaks.GameTweakNames.OffByDefault, commandLineGc: options.Gc, commandLineStallRepeats: options.StallRepeats,
                 commandLineAutoHdr: options.AutoHdr, commandLineSandbox: options.Sandbox, commandLineAsyncCamera: options.AsyncCamera,
-                commandLineSmoothCameraMargin: options.SmoothCameraMargin);
+                commandLineSmoothCameraMargin: options.SmoothCameraMargin, commandLineRenderScale: options.RenderScale);
             // In the sandbox, the screen shows the level it runs at (a request in the settings
             // file was answered by the launcher, which cleared it).
             if (sandboxChild != null && effective.SandboxSource != OptionSource.CommandLine)
@@ -279,6 +279,7 @@ namespace OniMoono.Host
             options.Splash = effective.Splash;
             options.Renderer = effective.Renderer;
             options.RendererSource = effective.RendererFrom;
+            options.RenderScale = effective.RenderScale;
             options.Gpu = effective.Gpu;
             options.Dxgi = effective.Dxgi;
             options.StallRepeats = effective.StallRepeats;

@@ -58,6 +58,7 @@ namespace OniMoono.Host.GameTweaks
             GameTweakNames.LogPathsRow => "--log-paths hidden",
             GameTweakNames.GpuRow => "--gpu " + string.Join("|", Choices!),
             GameTweakNames.RendererRow => "--renderer " + string.Join("|", Choices!),
+            GameTweakNames.RenderScaleRow => "--render-scale 0.25..1.0",
             GameTweakNames.AsyncCameraRow => "--smooth-camera on|off",
             GameTweakNames.SmoothCameraMarginRow => "--smooth-camera-margin " + string.Join("|", Choices!),
             GameTweakNames.DxgiRow => "--dxgi on|off",
@@ -77,7 +78,8 @@ namespace OniMoono.Host.GameTweaks
     /// before the game's assemblies (Harmony among them) can be resolved, and the tests compile it in.
     internal static class GameTweakNames
     {
-        public const string SplashRow = "splash", FrameStatsRow = "frame-stats", LogPathsRow = "log-paths", GpuRow = "gpu", RendererRow = "renderer", DxgiRow = "dxgi", StallRepeatsRow = "stall-repeats", AsyncCameraRow = "smooth-camera", SmoothCameraMarginRow = "smooth-camera-margin",
+        public const string SplashRow = "splash", FrameStatsRow = "frame-stats", LogPathsRow = "log-paths", GpuRow = "gpu", RendererRow = "renderer",
+            RenderScaleRow = "render-scale", DxgiRow = "dxgi", StallRepeatsRow = "stall-repeats", AsyncCameraRow = "smooth-camera", SmoothCameraMarginRow = "smooth-camera-margin",
             UpdateCheckRow = "update-check", GcRow = "gc", AutoHdrRow = "auto-hdr", SandboxRow = "sandbox", LauncherRow = "launcher";
         public const string FastSaveCompression = "fast-save-compression", BackgroundSave = "background-save", NoSaveGc = "no-save-gc", PostLoadGc = "post-load-gc",
             FastSerialization = "fast-serialization", FastParticleCollision = "fast-particle-collision", CompactNavLinks = "compact-nav-links",
@@ -146,6 +148,9 @@ namespace OniMoono.Host.GameTweaks
                 "Auto uses Vulkan, then Direct3D 11 (Windows only), then OpenGL, whichever starts first. Integrated graphics try Direct3D 11 first. Visuals should look the same. AMD graphics cards and older graphics drivers may crash or show glitches with Vulkan or OpenGL.", IsTweak: false, Choices: OniMoono.Desktop.Renderers.TweakChoices(OperatingSystem.IsWindows()), CatalogChoices: OniMoono.Desktop.Renderers.TweakChoices(windows: true)),
             new(GpuRow, OptionsGraphics, "Graphics card", "Integrated or discrete graphics, on PCs that have both. Needs a restart.",
                 "Default picks the faster GPU on Windows, as in the original. On Windows with OpenGL, Windows' Graphics settings win over this.", IsTweak: false, Choices: [OniMoono.Host.GpuChoice.Default, OniMoono.Host.GpuChoice.Discrete, OniMoono.Host.GpuChoice.Integrated]),
+            new(RenderScaleRow, OptionsGraphics, "Render scale", "Renders below the window's resolution for more FPS, with softer edges.",
+                "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart.",
+                IsTweak: false, Choices: ["1", "0.75", "0.5"]),
             new(DxgiRow, OptionsGraphics, "Present through Direct3D on Windows", "Shows frames through Direct3D, as the original game does. Needs a restart.",
                 "Lets Windows features and overlays made for Direct3D games, such as Auto HDR, work as with the original. No effect on Linux.", IsTweak: false),
             new(AsyncCameraRow, OptionsGraphics, "Smooth camera", "Experimental. The camera moves apart from the game's frame rate, so it consistently feels smooth.",

@@ -482,6 +482,30 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDERER.OPENGL"
 msgid "opengl"
 msgstr "opengl"
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.TITLE"
+msgid "Render scale"
+msgstr "렌더링 배율"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.EFFECT"
+msgid "Renders below the window's resolution for more FPS, with softer edges."
+msgstr "창 해상도보다 낮게 렌더링해 FPS를 높이지만 가장자리가 더 부드러워집니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.DETAIL"
+msgid "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart."
+msgstr "100%가 가장 선명합니다. Intel Mac에서는 균형 잡힌 75%가 기본값입니다. 값이 낮을수록 더 빠릅니다. 재시작이 필요합니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.1"
+msgid "Native (100%)"
+msgstr "기본 (100%)"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_75"
+msgid "Balanced (75%)"
+msgstr "균형 (75%)"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_5"
+msgid "Performance (50%)"
+msgstr "성능 (50%)"
+
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DXGI.TITLE"
 msgid "Present through Direct3D on Windows"
 msgstr "Windows에서 Direct3D로 표시"
