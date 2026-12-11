@@ -49,6 +49,16 @@ namespace OniMoono.Tests
         }
 
         [Fact]
+        public void TheRenderScaleMapsThePointerIntoTheRenderedFrame()
+        {
+            var (position, height) = GlfwPlatform.PointerInRenderedFrame(
+                new UnityEngine.Vector2(896, 530.5f), new int2(1792, 1061), new int2(3584, 2122), null, 0.5f);
+            Assert.Equal(new UnityEngine.Vector2(896, 530.5f), position);
+            Assert.Equal(1061, height);
+            Assert.Equal(new UnityEngine.Vector2(896, 530), PointerPixels.ScreenMac(position, height));
+        }
+
+        [Fact]
         public void OnlyAValidRenderScaleChangesTheSize()
         {
             Assert.Equal(1f, GlfwPlatform.ParseRenderScale(null));

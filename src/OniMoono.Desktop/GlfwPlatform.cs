@@ -546,6 +546,17 @@ namespace OniMoono.Desktop
             => window == rendering || window.X <= 0 || window.Y <= 0
                 ? windowPixels
                 : new Vector2(windowPixels.x * rendering.X / window.X, windowPixels.y * rendering.Y / window.Y);
+
+        /// GLFW 的窗口点坐标到缩放后渲染目标中的坐标，以及该目标的像素高度。
+        internal static (Vector2 Position, int Height) PointerInRenderedFrame(Vector2 windowPoints, int2 windowPointsSize,
+            int2 windowPixels, int2? fullScreenRequest, float renderScale)
+        {
+            float sx = windowPointsSize.X == 0 ? 1f : (float)windowPixels.X / windowPointsSize.X;
+            float sy = windowPointsSize.Y == 0 ? 1f : (float)windowPixels.Y / windowPointsSize.Y;
+            var rendering = ScaleRenderSize(FullScreenWindowRendering(fullScreenRequest, windowPixels), renderScale);
+            var position = WindowToRendering(new Vector2(windowPoints.x * sx, windowPoints.y * sy), windowPixels, rendering);
+            return (position, rendering.Y);
+        }
         public FullScreenMode FullScreenMode => mode;
         /// Scripted runs behave as a focused window with the mouse over it, whatever the desktop
         /// is doing.
@@ -1776,13 +1787,10 @@ namespace OniMoono.Desktop
         /// pixels from the bottom left.
         Vector2 ToPixels(double2 pos)
         {
-            var size = window.Size;
             var fb = KeptFramebufferSize(window.FramebufferSize, framebufferSize);
-            float sx = size.X == 0 ? 1f : (float)fb.X / size.X, sy = size.Y == 0 ? 1f : (float)fb.Y / size.Y;
-            // In a fullscreen window rendering at a smaller size, in the rendered frame's pixels.
-            var rendering = FullScreenWindowRendering(fullScreenWindowRequest, fb);
-            var topLeft = WindowToRendering(new Vector2((float)pos.X * sx, (float)pos.Y * sy), fb, rendering);
-            return OperatingSystem.IsMacOS() ? PointerPixels.ScreenMac(topLeft, rendering.Y) : PointerPixels.Screen(topLeft, rendering.Y);
+            var (topLeft, height) = PointerInRenderedFrame(new Vector2((float)pos.X, (float)pos.Y), window.Size,
+                fb, fullScreenWindowRequest, renderScale);
+            return OperatingSystem.IsMacOS() ? PointerPixels.ScreenMac(topLeft, height) : PointerPixels.Screen(topLeft, height);
         }
 
         Vector2 MouseGuiPosition()
