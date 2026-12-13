@@ -479,7 +479,7 @@ namespace OniMoono.Host
                     GameTweaks.GameTweaks.TypedAssembly.GetType("OniMoono.GameTweaks.LoadSaveAtStart")!.GetField("Path")!.SetValue(null, options.LoadSave);
                     tweaksOn.Add(GameTweaks.GameTweakNames.LoadSaveAtStart);
                 }
-                GameTweaks.GameTweaks.Install(tweaksOn);
+                GameTweaks.GameTweaks.Install(tweaksOn, effective.RenderScale);
                 AsyncCameraSetup.Install();
                 if (effective.FrameStats) GameTweaks.GameTweaks.InstallFrameStats();
                 GameTweaks.GameTweaks.InstallMemoryLine();

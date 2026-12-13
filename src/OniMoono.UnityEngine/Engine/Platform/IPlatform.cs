@@ -14,6 +14,9 @@ namespace OniMoono.Engine.Platform
         /// Size of the window's drawable area in pixels (Screen.width/height).
         int FramebufferWidth { get; }
         int FramebufferHeight { get; }
+        /// 窗口原生 backing pixels；窗口模式下与渲染缩放无关。
+        int WindowFramebufferWidth => FramebufferWidth;
+        int WindowFramebufferHeight => FramebufferHeight;
         FullScreenMode FullScreenMode { get; }
         float Dpi { get; }
 

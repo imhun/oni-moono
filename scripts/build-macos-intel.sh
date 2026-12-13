@@ -198,7 +198,7 @@ if [ "$clean" -eq 1 ]; then
 fi
 
 command -v xcrun >/dev/null 2>&1 && xcrun --find clang >/dev/null 2>&1 || die "Xcode command-line tools are required (xcode-select --install)"
-for tool in curl git shasum otool lipo file; do
+for tool in curl git shasum otool lipo file install_name_tool codesign; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
 
@@ -213,6 +213,33 @@ digest() {
 stamp_matches() {
     local name="$1" want="$2"
     [ -f "$cache/stamps/$name" ] && [ "$(cat "$cache/stamps/$name")" = "$want" ]
+}
+
+has_rpath() {
+    local file="$1" rpath="$2"
+    otool -l "$file" | awk -v want="$rpath" '
+        /cmd LC_RPATH/ {
+            getline
+            getline
+            if ($1 == "path" && $2 == want) found = 1
+        }
+        END { exit found ? 0 : 1 }
+    '
+}
+
+verify_player_rpath() {
+    has_rpath "$output/OniMoono" @executable_path \
+        || die "$output/OniMoono has no LC_RPATH @executable_path; its launcher cannot find SDL's @rpath dependencies"
+}
+
+ensure_player_rpath() {
+    local player="$output/OniMoono"
+    has_rpath "$player" @executable_path && return
+    say "player: adding @executable_path rpath for SDL"
+    install_name_tool -add_rpath @executable_path "$player" \
+        || die "$player could not take the @executable_path rpath"
+    codesign --force --sign - "$player" >/dev/null 2>&1 \
+        || die "$player could not be signed again after its rpath changed"
 }
 
 write_stamp() {
@@ -462,6 +489,8 @@ copy_runtime_libraries
 build_accesskit
 build_host
 build_native_host
+ensure_player_rpath
+verify_player_rpath
 build_steam_standin
 verify_architectures
 

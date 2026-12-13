@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using OniMoono.Assets.Shaders;
+using OniMoono.Desktop.Gl;
 using OniMoono.Desktop.Metal;
 using UnityEngine;
 using Xunit;
@@ -307,6 +308,93 @@ namespace OniMoono.Tests
             Assert.Equal((50L, 1L, 4L), (t.DepthNeverRead, t.Multisampled, t.Passes));
             Assert.StartsWith("attachments loaded 0 KB", t.Take(1));
             Assert.Equal(0L, t.Passes);
+        }
+
+        [Fact]
+        public void AClearOfARenderTextureWaitsForItsNextPass()
+        {
+            var clears = new MetalDeferredClears();
+            var target = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 1");
+            var key = MetalDeferredClears.For(target, 1, [1], 2);
+            Assert.True(MetalDeferredClears.CanDefer(target));
+            clears.Keep(key, true, new Color(0.1f, 0.2f, 0.3f, 0.4f), true, 0.75f);
+            Assert.True(clears.Contains(2));
+            Assert.True(clears.Take(key, out var owed));
+            Assert.Equal((true, 0.1f, 0.2f, 0.3f, 0.4f, true, 0.75f),
+                (owed.Color, owed.ColorValue.r, owed.ColorValue.g, owed.ColorValue.b, owed.ColorValue.a, owed.Depth, owed.DepthValue));
+            Assert.False(clears.Contains(2));
+        }
+
+        [Fact]
+        public void ADeferredClearIsMergedAndReadOrReleasedImmediately()
+        {
+            var clears = new MetalDeferredClears();
+            var target = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "MRT0");
+            var key = MetalDeferredClears.For(target, 2, [11, 12], 20);
+            clears.Keep(key, true, new Color(1, 2, 3, 4), true, 0.5f);
+            clears.Keep(key, true, new Color(5, 6, 7, 8), true, 0.25f);
+            Assert.True(clears.Take(key, out var owed));
+            Assert.Equal((5f, 6f, 7f, 8f, 0.25f), (owed.ColorValue.r, owed.ColorValue.g, owed.ColorValue.b, owed.ColorValue.a, owed.DepthValue));
+            clears.Keep(key, false, default, true, 0.5f);
+            Assert.True(clears.TakeRead(11, out var read));
+            Assert.Equal(0.5f, read.DepthValue);
+            Assert.False(clears.Contains(12));
+            clears.Keep(key, false, default, true, 0.5f);
+            clears.Forget([11, 12, 20]);
+            Assert.False(clears.Contains(11) || clears.Contains(12) || clears.Contains(20));
+        }
+
+        [Fact]
+        public void APassUsingAnotherTargetsDepthTakesItsPendingClear()
+        {
+            var clears = new MetalDeferredClears();
+            var first = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 1");
+            var second = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 2");
+            var firstKey = MetalDeferredClears.For(first, 1, [11], 20);
+            var secondKey = MetalDeferredClears.For(second, 1, [12], 20);
+            clears.Keep(firstKey, false, default, true, 0.75f);
+            Assert.False(clears.Take(secondKey, out _));
+            Assert.True(clears.TakeAnyUsing([12, 20], out var shared));
+            Assert.Equal((false, true, 0.75f), (shared.Color, shared.Depth, shared.DepthValue));
+            Assert.False(clears.Take(firstKey, out _));
+        }
+
+        [Fact]
+        public void SharedClearsAreTakenInTheOrderTheyWereReceived()
+        {
+            var clears = new MetalDeferredClears();
+            var first = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 1");
+            var second = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 2");
+            var firstKey = MetalDeferredClears.For(first, 1, [11], 20);
+            var secondKey = MetalDeferredClears.For(second, 1, [12], 20);
+            clears.Keep(firstKey, false, default, true, 0.25f);
+            clears.Keep(secondKey, false, default, true, 0.5f);
+            clears.Keep(firstKey, false, default, true, 0.75f);
+            Assert.True(clears.TakeAnyUsing([20], out var firstTaken));
+            Assert.True(clears.TakeAnyUsing([20], out var secondTaken));
+            Assert.Equal((0.5f, 0.75f), (firstTaken.DepthValue, secondTaken.DepthValue));
+        }
+
+        [Fact]
+        public void AnotherTargetSharingAnAttachmentForcesTheExactTargetToMaterialize()
+        {
+            var clears = new MetalDeferredClears();
+            var first = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 1");
+            var second = new MetalDevice.BoundTarget([new DeviceTexture()], null, 0, false, "TempBuffer 2");
+            var firstKey = MetalDeferredClears.For(first, 1, [11], 20);
+            var secondKey = MetalDeferredClears.For(second, 1, [12], 20);
+            clears.Keep(firstKey, false, default, true, 0.25f);
+            clears.Keep(secondKey, false, default, true, 0.5f);
+            Assert.True(clears.HasOtherUsing(firstKey, [11, 20]));
+            Assert.False(clears.HasOtherUsing(firstKey, [11]));
+        }
+
+        [Fact]
+        public void TheScreenClearDoesNotWait()
+        {
+            var clears = new MetalDeferredClears();
+            var screen = new MetalDevice.BoundTarget(null, null, 0, true, null);
+            Assert.False(MetalDeferredClears.CanDefer(screen));
         }
 
         [Fact]

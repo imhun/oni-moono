@@ -19,10 +19,10 @@ namespace OniMoono.Host
     ///
     /// What they cover: clears, texture uploads and sampling (RGBA32, DXT1), Graphics.Blit
     /// (Hidden/BlitCopy, Klei/PostFX/FullScreen) and render textures read as textures, GL.Begin
-    /// geometry, mesh draws with byte colors, blending, depth tests, face culling into a render
-    /// texture and into the back buffer, the stencil (UI/Default's stencil properties), color
-    /// write masks, and readback of render textures and of the back buffer, whose rows the
-    /// devices store in opposite orders.
+    /// geometry, mesh draws with byte colors, blending, depth tests, a depth shared by two color
+    /// targets, face culling into a render texture and into the back buffer, the stencil
+    /// (UI/Default's stencil properties), color write masks, and readback of render textures and
+    /// of the back buffer, whose rows the devices store in opposite orders.
     internal static class DeviceScenes
     {
         const int Size = 64;
@@ -87,6 +87,7 @@ namespace OniMoono.Host
             Scene("cull-texture", r => Cull(r, toScreen: false));
             Scene("stencil", Stencil);
             Scene("depth-clear-between", DepthClearBetween);
+            Scene("shared-depth-clear", SharedDepthClear);
             Scene("write-mask", WriteMask);
             Scene("texture-chain", TextureChain);
             Scene("screen", Screen);
@@ -406,6 +407,29 @@ namespace OniMoono.Host
             run.Check(image, 32, 32, C(0, 255, 0), 2, "far rectangle over the near one (depth cleared)");
             run.Check(image, 8, 32, C(0, 255, 0), 2, "no red where the mask was (stencil cleared)");
             run.Check(image, 56, 8, C(0, 255, 0), 2, "far rectangle");
+        }
+
+        /// 两个颜色目标共用同一个 depth：A 绘制近处物体后只清 depth，切到 B 再绘制远处物体。
+        /// A 的 clear 必须先于 B 的绘制，因此 B 中远处物体应通过所有 depth test。
+        static void SharedDepthClear(SceneRun run)
+        {
+            var first = Target(depth: 0);
+            var second = Target(depth: 0);
+            var shared = Target();
+            using var commands = new UnityEngine.Rendering.CommandBuffer { name = "shared depth clear" };
+            commands.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.Ortho(0f, 1f, 0f, 1f, -1f, 1f));
+            var depth = Colored(zTest: 4, zWrite: 1);
+            commands.SetRenderTarget(first.colorBuffer, shared.depthBuffer);
+            commands.ClearRenderTarget(true, true, Color.black);
+            commands.DrawMesh(Rect(0.25f, 0.25f, 0.75f, 0.75f, 0.5f, C(0, 0, 255)), Matrix4x4.identity, depth);
+            commands.ClearRenderTarget(true, false, Color.black);
+            commands.SetRenderTarget(second.colorBuffer, shared.depthBuffer);
+            commands.ClearRenderTarget(false, true, Color.black);
+            commands.DrawMesh(Rect(0f, 0f, 1f, 1f, -0.5f, C(255, 0, 0)), Matrix4x4.identity, depth);
+            Graphics.ExecuteCommandBuffer(commands);
+            var image = Read(run, second);
+            run.Check(image, 32, 32, C(255, 0, 0), 2, "the shared depth clear precedes the second target");
+            run.Check(image, 4, 4, C(255, 0, 0), 2, "far rectangle");
         }
 
         /// UI/Default's ColorMask: green and alpha only (ColorWriteMask Green 4 | Alpha 1).

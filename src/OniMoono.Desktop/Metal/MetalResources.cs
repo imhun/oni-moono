@@ -211,6 +211,7 @@ namespace OniMoono.Desktop.Metal
             var t = g.Mtl ??= new MetalTexture();
             liveTextures.Add(t);
             bool wasTarget = Unbind(t);
+            ForgetDeferredClear(t);
             t.Release();
             MakeRenderTexture(t, shape, name);
             if (wasTarget) SetTargetNow(lastTarget);
@@ -420,6 +421,7 @@ namespace OniMoono.Desktop.Metal
                         return;
                     }
                     Unbind(t);
+                    ForgetDeferredClear(t);
                     t.Release();
                     t.Texture = made;
                     // A new texture: no command buffer has used it yet.
@@ -621,6 +623,7 @@ namespace OniMoono.Desktop.Metal
             g.Mtl = null;
             liveTextures.Remove(t);
             Unbind(t);
+            ForgetDeferredClear(t);
             t.Release();
         }
 
@@ -649,6 +652,7 @@ namespace OniMoono.Desktop.Metal
 
         void ReleaseShared()
         {
+            deferredClears.ClearAll();
             staging.Release();
             foreach (var t in liveTextures) t.Release();
             liveTextures.Clear();

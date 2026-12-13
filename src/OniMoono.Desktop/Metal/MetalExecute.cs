@@ -192,6 +192,8 @@ namespace OniMoono.Desktop.Metal
 
         readonly MetalPassTraffic traffic = new();
         readonly MetalPassLog passLog = new();
+        readonly MetalDeferredClears deferredClears = new();
+        long clearsDeferred, deferredClearsDrawn;
 
         /// The open pass's attachments, for the pass log: size, samples, each color's
         /// MTLPixelFormat and bytes a texel, and the depth's, each cleared or loaded.
@@ -356,6 +358,7 @@ namespace OniMoono.Desktop.Metal
                 Call(blitEncoder, S.endEncoding);
                 blitEncoder = 0;
             }
+            if (!MaterializeSharedDeferredClears()) TakeDeferredClear();
             // A render texture whose storage Metal refused (MetalRefusals) has no pass: its draws
             // and clears are left out.
             bool attached = depthTexture != 0;
@@ -437,6 +440,115 @@ namespace OniMoono.Desktop.Metal
             if (clearColor || clearDepth) RenderEncoder();
         }
 
+        MetalDeferredClears.Key DeferredKey()
+            => MetalDeferredClears.For(lastTarget, colorCount, colorTextures, depthTexture);
+
+        /// 渲染纹理待执行的 clear 跨目标切换保留，成为它下一次绘制的 pass 的 load action。屏幕
+        /// 本帧就要呈现，多重采样目标的 resolve 也不能留到后续 pass。
+        bool DeferClear()
+        {
+            if (!clearColor && !clearDepth) return true;
+            if (!MetalPassMerge.DeferClears || renderEncoder != 0 || samples != 1 || !MetalDeferredClears.CanDefer(lastTarget)) return false;
+            var colors = new nint[8];
+            var resolves = new nint[8];
+            var levels = new int[8];
+            var formats = new nint[8];
+            Array.Copy(colorTextures, colors, colors.Length);
+            Array.Copy(resolveTextures, resolves, resolves.Length);
+            Array.Copy(colorLevels, levels, levels.Length);
+            Array.Copy(colorFormats, formats, formats.Length);
+            deferredClears.Keep(DeferredKey(), clearColor, clearColorValue, clearDepth, clearDepthValue,
+                new MetalDeferredClears.Attachments(colorCount, colors, resolves, levels, formats, depthTexture, hasStencil,
+                    samples, renderWidth, renderHeight, lastTarget.Name));
+            clearColor = clearDepth = false;
+            clearsDeferred++;
+            return true;
+        }
+
+        /// 即将开始的 pass 欠着一次 clear：它的 load action 写入早先 clear 应写的像素，无需为
+        /// clear 单独开始一个 pass。
+        void TakeDeferredClear()
+        {
+            if (!deferredClears.Take(DeferredKey(), out var owed)) return;
+            if (owed.Color && !clearColor)
+            {
+                clearColor = true;
+                clearColorValue = owed.ColorValue;
+            }
+            if (owed.Depth && !clearDepth)
+            {
+                clearDepth = true;
+                clearDepthValue = owed.DepthValue;
+            }
+            deferredClearsDrawn++;
+        }
+
+        /// 目标在再次绘制前被读取：按帧内顺序立即执行待处理的 clear，让读取看到它应留下的像素。
+        void MaterializeDeferredClear(nint texture)
+        {
+            if (!MetalPassMerge.DeferClears) return;
+            while (deferredClears.TakeRead(texture, out var owed))
+                EncodeDeferredClear(owed);
+        }
+
+        /// 当前 pass 从另一个目标继承了待清理的共享附件时，按 clear 到达顺序先全部物化，
+        /// 再打开 pass；没有共享附件时不产生任何 GPU 操作。
+        bool MaterializeSharedDeferredClears()
+        {
+            if (!MetalPassMerge.DeferClears) return false;
+            int count = colorCount + (depthTexture != 0 ? 1 : 0);
+            if (count == 0) return false;
+            Span<nint> textures = stackalloc nint[count];
+            int at = 0;
+            for (int i = 0; i < colorCount; i++) textures[at++] = colorTextures[i];
+            if (depthTexture != 0) textures[at] = depthTexture;
+            if (!deferredClears.HasOtherUsing(DeferredKey(), textures)) return false;
+            while (deferredClears.TakeAnyUsing(textures, out var owed)) EncodeDeferredClear(owed);
+            return true;
+        }
+
+        void EncodeDeferredClear(in MetalDeferredClears.Clear owed)
+        {
+            if (owed.Attachments is not { } a) return;
+            if (renderEncoder != 0) EndRenderPass();
+            if (blitEncoder != 0)
+            {
+                Call(blitEncoder, S.endEncoding);
+                blitEncoder = 0;
+            }
+            var rpd = Send(Class("MTLRenderPassDescriptor"), S.renderPassDescriptor);
+            var attachments = Send(rpd, S.colorAttachments);
+            if (owed.Color)
+                for (int i = 0; i < a.Count; i++)
+                {
+                    if (a.Colors[i] == 0) continue;
+                    var color = Index(attachments, i);
+                    Call(color, S.setTexture, a.Colors[i]);
+                    Call(color, S.setLevel, a.Levels[i]);
+                    Call(color, S.setLoadAction, Mtl.LoadClear);
+                    Mtl.SetClearColor(color, new MTLClearColor(owed.ColorValue.r, owed.ColorValue.g, owed.ColorValue.b, owed.ColorValue.a));
+                    if (a.Resolves[i] != 0)
+                    {
+                        Call(color, S.setResolveTexture, a.Resolves[i]);
+                        Call(color, S.setResolveLevel, a.Levels[i]);
+                        Call(color, S.setStoreAction, Mtl.StoreStoreAndMultisampleResolve);
+                    }
+                    else Call(color, S.setStoreAction, Mtl.StoreStore);
+                }
+            if (owed.Depth && a.Depth != 0) DepthAttachments(rpd, a.Depth, a.Stencil, clear: true, 1f - owed.DepthValue);
+            ClearPass(rpd, $"a deferred clear for {a.Name}");
+            deferredClearsDrawn++;
+        }
+
+        void ForgetDeferredClear(MetalTexture t)
+        {
+            Span<nint> textures = stackalloc nint[3];
+            textures[0] = t.Texture;
+            textures[1] = t.Multisampled;
+            textures[2] = t.DepthTexture;
+            deferredClears.Forget(textures);
+        }
+
         // ----- Targets -----
 
         void BackDepth(int w, int h)
@@ -444,6 +556,7 @@ namespace OniMoono.Desktop.Metal
             if (backDepth != 0 && backDepthWidth == w && backDepthHeight == h) return;
             // A pass open on the old one (SetTargetNow keeps passes) ends first.
             EndEncoder();
+            deferredClears.Forget([backDepth]);
             ObjC.Release(ref backDepth);
             // None (MetalRefusals): the back buffer is drawn without depth, and the next target
             // change asks again.
@@ -479,8 +592,8 @@ namespace OniMoono.Desktop.Metal
 
         void SetTargetNow(BoundTarget t)
         {
-            // The old target's waiting clear is made before it goes.
-            FlushClear();
+            // A render texture's waiting clear waits for its next pass; a screen's clear is made now.
+            if (!DeferClear()) FlushClear();
             if (!MetalPassMerge.On || renderEncoder == 0)
             {
                 EndEncoder();
@@ -862,6 +975,7 @@ namespace OniMoono.Desktop.Metal
                 t = null;
             }
             if (t == null || t.Texture == 0) return DefaultTexture(DefaultTextures.Unbound, r.Program.Samplers[index].Target).Mtl;
+            MaterializeDeferredClear(t.Texture);
             if (sampled.RenderTexture) PrepareForSampling(t, sampled.AutoGenerateMips);
             if (t.DepthOnly) traffic.Read(t.Texture);
             t.UsedIn = encodingSerial;
@@ -1268,6 +1382,7 @@ namespace OniMoono.Desktop.Metal
                 var t = device.Mtl;
                 if (t == null || t.Texture == 0 || t.DepthOnly) return read;
                 if (IsTarget(t)) FlushClear();
+                MaterializeDeferredClear(t.Texture);
                 PrepareForSampling(t, autoMips);
                 t.UsedIn = encodingSerial;
                 (source, format, width, height, turned) = (t.Texture, t.Format, t.Width, t.Height, screenRows);

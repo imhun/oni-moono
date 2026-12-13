@@ -582,7 +582,7 @@ Verification on the runner (`.github/workflows/macos.yml`, `metal-device`):
 
 - `--check-shaders --renderer metal`: every Metal program compiled by the device and a pipeline
   built for each program it makes (`MetalDevice.WarmupShaders`).
-- `--device-scenes DIR` (`src/OniMoono.Host/DeviceScenes.cs`): eleven scenes drawn with the game's
+- `--device-scenes DIR` (`src/OniMoono.Host/DeviceScenes.cs`): thirteen scenes drawn with the game's
   shaders from inputs the host makes (clears, RGBA32 and DXT1 uploads, `Hidden/BlitCopy` and
   `Klei/PostFX/FullScreen`, GL.Begin, meshes with byte colors, blending, depth, culling into a
   texture and into the back buffer, `UI/Default`'s stencil and color mask, render textures read as

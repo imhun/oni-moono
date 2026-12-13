@@ -21,6 +21,9 @@ namespace OniMoono.Desktop.Metal
     internal static class MetalPassMerge
     {
         public static readonly bool On = Environment.GetEnvironmentVariable("ONI_METAL_PASS_MERGE") != "0";
+        /// 渲染纹理的 clear 是否等待下一次 pass。ONI_METAL_DEFER_CLEARS=0 保留其他 pass 合并，
+        /// 但恢复每次目标切换时立即 clear，供 A/B 对照。
+        public static readonly bool DeferClears = On && Environment.GetEnvironmentVariable("ONI_METAL_DEFER_CLEARS") != "0";
 
         /// Whether a target set while a pass is open keeps the pass: the same color textures,
         /// resolve textures and levels (up to `count`, each of them), the same depth texture,

@@ -33,8 +33,12 @@ namespace OniMoono.Host.GameTweaks
             TweakInstall.Start(managed, System.IO.Path.Combine(AppContext.BaseDirectory, "OniMoono.GameTweaks.dll"), typeof(GameTweaks).Assembly, GameTweakNames.Checked);
 
         /// The tweaks `enabled` names, and the always-on patches (GameTweakNames.AlwaysOn) whatever it names.
-        public static void Install(IReadOnlySet<string> enabled)
+        public static void Install(IReadOnlySet<string> enabled, float renderScale)
         {
+            var windowPrefs = TypedAssembly.GetType("OniMoono.GameTweaks.WindowResolutionPrefs", throwOnError: true)!;
+            windowPrefs.GetField("Scale")!.SetValue(null, renderScale);
+            windowPrefs.GetField("NativeWidth")!.SetValue(null, (Func<int>)(() => OniMoono.Engine.Platform.PlatformServices.Current.WindowFramebufferWidth));
+            windowPrefs.GetField("NativeHeight")!.SetValue(null, (Func<int>)(() => OniMoono.Engine.Platform.PlatformServices.Current.WindowFramebufferHeight));
             backgroundSave = enabled.Contains(BackgroundSave.Name) && Available(BackgroundSave.Name);
             foreach (var (name, install, log) in Installers(n => (enabled.Contains(n) || GameTweakNames.AlwaysOn.Contains(n)) && Available(n)))
             {
