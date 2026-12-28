@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using OniMoono.Host;
 using OniMoono.Host.Install;
 using Xunit;
 
@@ -266,6 +267,56 @@ namespace OniMoono.Tests
             Assert.Null(Install().ReadState("pin"));
         }
 
+        /// While a custom game data folder is set (#210), a switch to a version older than the
+        /// setting (DataFolderGate.LastWithout or before) is refused before its archive is
+        /// downloaded, an installed one too; its row is grayed and says why. A version switched to
+        /// before the folder was set doesn't start. Back to Default, it can be used.
+        [Fact]
+        public void ACustomDataFolderRefusesVersionsOlderThanTheSetting()
+        {
+            const string old = DataFolderGate.LastWithout, newer = "2026.12.16.01", now = "2026.12.17.01";
+            server.Add(old, Files(5));
+            server.Add(newer, Files(5, "player/lib02.dll"));
+            server.Add(now, Files(5, "player/lib03.dll"));
+            using (var s = Source()) s.Install(s.Release(now, Ct), Ct);
+            string? custom = Path.Combine(dir, "data");
+            var updater = new UpdaterService(Install(), Build, now, log.Add, server.Endpoints, platform: Platform, dataFolder: () => custom);
+
+            var status = Finish(updater, updater.Handle(new JsonObject { ["op"] = "use-version", ["version"] = old }));
+            Assert.Equal(("failed", "DataFolder"), ((string?)status["phase"], (string?)status["failure"]));
+            Assert.Contains("predates the game data folder setting", (string?)status["message"]);
+            Assert.False(Directory.Exists(Path.Combine(Root, "player", old)));
+            Assert.Null(Install().ReadState("pin"));
+            // A newer version is used as before.
+            status = Finish(updater, updater.Handle(new JsonObject { ["op"] = "use-version", ["version"] = newer }));
+            Assert.Equal("done", (string?)status["phase"]);
+
+            // The rows: the older release is grayed with its reason, by its version alone.
+            static MoonoRelease Release(string version) => new("v" + version, version, false, "https://example.invalid/" + version, "",
+                [("moono-release.json", 1), ($"oni-moono-{version}-{Platform}.zip", 46_000_000)], "2026-12-13T16:00:00Z");
+            MoonoRelease[] listed = [Release(now), Release(newer), Release(old), Release("2026.12.10.01")];
+            var rows = VersionRows.Rows(updater.Status(), null, listed, Platform);
+            Assert.Equal(["", "", "data-folder", "data-folder"], rows.Select(r => r[7]).ToArray());
+            Assert.Equal(["1", "1", "0", "0"], rows.Select(r => r[5]).ToArray());
+
+            // Back to Default: the same switch installs it.
+            custom = null;
+            Assert.All(VersionRows.Rows(updater.Status(), null, listed, Platform), r => Assert.Equal("", r[7]));
+            status = Finish(updater, updater.Handle(new JsonObject { ["op"] = "use-version", ["version"] = old }));
+            Assert.Equal("done", (string?)status["phase"]);
+            Assert.Equal(old, Install().ReadState("pin"));
+            // A folder set after the switch, before Play: it doesn't start.
+            custom = Path.Combine(dir, "data");
+            Assert.Null(updater.StartAfterLauncher());
+            Assert.False(updater.RestartInto());
+            Assert.Null(Install().ReadState("switch"));
+            Assert.Contains(log, l => l.Contains($"Moono {old} predates the game data folder setting") && l.Contains("doesn't start"));
+            // The installed one is grayed too; back to latest is not refused.
+            Assert.Equal("data-folder", VersionRows.Rows(updater.Status(), null, listed, Platform).Single(r => r[0] == old)[7]);
+            status = Finish(updater, updater.Handle(new JsonObject { ["op"] = "use-version", ["version"] = "latest" }));
+            Assert.Equal(("done", now), ((string?)status["phase"], updater.SwitchTo));
+        }
+
         [Fact]
         public void PruneKeepsCurrentPreviousPinAndLatest()
         {
@@ -363,6 +414,11 @@ namespace OniMoono.Tests
             Assert.Equal(Entry.PathIn(Install().Root), PlainPlayer.ForwardTarget(Root, plain));
             Assert.Equal(Entry.PathIn(Install().Root), PlainPlayer.ForwardTarget(Root, plain + Path.DirectorySeparatorChar));
             Assert.Null(PlainPlayer.ForwardTarget(Root, other));
+            // A newer release downloaded by hand over the folder (setup run again) plays itself:
+            // forwarding would play the GitHub install's older version. Not newer: it forwards.
+            Assert.Equal(Entry.PathIn(Install().Root), PlainPlayer.ForwardTarget(Root, plain, "2026.12.05.01"));
+            Assert.Equal(Entry.PathIn(Install().Root), PlainPlayer.ForwardTarget(Root, plain, "2026.12.20.01"));
+            Assert.Null(PlainPlayer.ForwardTarget(Root, plain, "2026.12.21.01"));
 
             // The second copy presses Update: the install is reused, and it forwards too.
             var second = new UpdaterService(Install(), Build, "2026.12.05.01", log.Add, server.Endpoints, platform: Platform, plainDir: other);
@@ -376,6 +432,33 @@ namespace OniMoono.Tests
             Assert.Null(PlainPlayer.ForwardTarget(Root, Path.Combine(dir, "moved", "oni-moono", "player")));
             File.Delete(Entry.PathIn(Install().Root));
             Assert.Null(PlainPlayer.ForwardTarget(Root, plain));
+        }
+
+        /// The versions dialog's rows: a version playing that the releases list doesn't hold yet
+        /// (out since the list was read, downloaded by hand) is shown, playing and latest.
+        [Fact]
+        public void TheVersionPlayingShowsWhenTheListLacksIt()
+        {
+            static MoonoRelease Release(string version) => new("v" + version, version, false, "https://example.invalid/" + version, "",
+                [("moono-release.json", 1), ($"oni-moono-{version}-{Platform}.zip", 46_000_000)], "2026-12-13T16:00:00Z");
+            var status = new JsonObject
+            {
+                ["running"] = "2026.12.14.01", ["build"] = Build, ["pin"] = "",
+                ["installed"] = new JsonArray(new JsonObject { ["name"] = "2026.12.13.01", ["minimumSupportedBuild"] = 763796 },
+                    new JsonObject { ["name"] = "2026.12.12.01", ["minimumSupportedBuild"] = 763796 }),
+            };
+            MoonoRelease[] listed = [Release("2026.12.13.01"), Release("2026.12.12.01"), Release("2026.12.10.01")];
+            var rows = VersionRows.Rows(status, null, listed, Platform);
+            Assert.Equal(["2026.12.14.01", "2026.12.13.01", "2026.12.12.01", "2026.12.10.01"], rows.Select(r => r[0]).ToArray());
+            Assert.Equal(["playing,latest", "installed", "installed", ""], rows.Select(r => r[2]).ToArray());
+            Assert.Equal(["", "", "", "46"], rows.Select(r => r[4]).ToArray());
+            // With the list holding it, as before.
+            rows = VersionRows.Rows(status, null, [Release("2026.12.14.01"), .. listed], Platform);
+            Assert.Equal("playing,latest", rows[0][2]);
+            Assert.Equal("2026-12-13", rows[0][1]);
+            // No list read (the check is off): the version playing is no "latest".
+            rows = VersionRows.Rows(status, null, null, Platform);
+            Assert.Equal(["playing", "installed", "installed"], rows.Select(r => r[2]).ToArray());
         }
 
         /// A changed file in the release's player folder makes no GitHub install and forwards nothing.

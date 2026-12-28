@@ -20,7 +20,7 @@ namespace OniMoono.Host.Sandbox
     /// What the launcher reads from Program.Main: the folders it resolved and the settings.
     internal sealed record LaunchContext(string[] Args, Options Options, string GameDir, string DataDir, string PersistentDataPath,
         string PrefsKey, string LogPath, PlayerSettings Settings, string SettingsPath, Func<string, string?> AutoHdrFor, Func<string, string> Scrub,
-        bool HideLogPaths);
+        bool HideLogPaths, string? GameData = null);
 
     /// The launcher (docs/SANDBOX.md, "How it's built"): this process, outside the sandbox, sets
     /// it up, starts the game in it, serves its pipe (BrokerService, Steam's handles, restarts,
@@ -93,41 +93,37 @@ namespace OniMoono.Host.Sandbox
             {
                 foreach (var line in lines) Console.Error.WriteLine(line);
                 Console.Error.WriteLine("sandbox: " + failure.Message);
-                var question = StartText.TextWithEnglish(StartText.SandboxFailed, [failure.Shown], [failure.ShownEnglish]);
-                // A test run sees the question's text and answers No.
+                var message = StartText.TextWithEnglish(StartText.SandboxFailed, [failure.Shown], [failure.ShownEnglish]);
+                // A test run sees the message's text.
                 if (quiet)
                 {
-                    lines.Add($"sandbox: the question, not shown ({DesktopDialog.NoDialogVariable}=1), answered No: {question.ReplaceLineEndings(" ")}");
+                    lines.Add($"sandbox: the message, not shown ({DesktopDialog.NoDialogVariable}=1): {message.ReplaceLineEndings(" ")}");
                     Console.Error.WriteLine(lines[^1]);
                 }
                 AppendToLog(c.LogPath, lines.Append($"sandbox: could not be set up: {failure.Message}").Select(c.Scrub));
-                bool off = !quiet && MessageBoxW(IntPtr.Zero, question + ModsChanged(o, localAppData, c.GameDir),
-                    "Moono", 0x4 | 0x30 | 0x40000 /* YESNO, WARNING, TOPMOST */) == 6;
-                if (!off) return 2;
-                ChangesSeen(localAppData);
-                policy.Level = SandboxLevel.Off;
-                WritePolicy(policy, policyPath);
-                c.Settings.Sandbox = null;
-                try { c.Settings.Write(c.SettingsPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                LaunchStep.Log.Add($"sandbox: off (it could not be set up and the player turned it off: {failure.Message})");
-                RevokeAll(o.RunHome, LaunchStep.Log);
-                return null;
+                // Never a start without it: the player turns it off in the launcher.
+                // A cause the player can't fix goes to the crash window, with the log to report.
+                if (failure.Unexpected && NativeCrashes.SandboxFailure(c, failure.Message)) return 2;
+                if (!quiet) MessageBoxW(IntPtr.Zero, message, "Moono", 0x30 | 0x40000 /* OK, WARNING, TOPMOST */);
+                return 2;
             }
         }
 
         /// Why the sandbox can't be set up: `message` for the log, in English; `text` (a StartText
-        /// string and its arguments) in the question, in the player's language when there is a
-        /// translation and in English below it, else `message`.
+        /// string and its arguments) in the message box, in the player's language when there is a
+        /// translation and in English below it, else `message`. `Unexpected`: no known cause, for a report.
         sealed class SetupFailed(string message, (string Name, object[] Args)? text = null) : Exception(message)
         {
+            public bool Unexpected { get; init; } = text == null;
             public string Shown => text is { } t ? StartText.Text(t.Name, t.Args) : Message;
             public string ShownEnglish => text is { } t ? StartText.Text(null, t.Name, t.Args) : Message;
         }
 
-        /// The game's mods folder (its Documents folder's, or a test run's).
-        static string ModsFolder(Options o) =>
-            Path.Combine(o.RunHome != null ? Path.Combine(Path.GetFullPath(o.RunHome), "Documents") : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                "Klei", "OxygenNotIncluded", "mods");
+        /// The game's mods folder (its Documents folder's, or a test run's; the launcher's Game data
+        /// folder's when one is chosen).
+        static string ModsFolder(LaunchContext c) =>
+            Path.Combine(c.GameData ?? Path.Combine(c.Options.RunHome != null ? Path.Combine(Path.GetFullPath(c.Options.RunHome), "Documents") : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                "Klei", "OxygenNotIncluded"), "mods");
 
         /// Steam's downloads of the game's Workshop items (steamapps\workshop\content\457140 in
         /// the game's library), or null.
@@ -136,19 +132,6 @@ namespace OniMoono.Host.Sandbox
             var folder = Path.GetFullPath(Path.Combine(gameDir, "..", "..", "workshop", "content", "457140"));
             return Directory.Exists(folder) ? folder : null;
         }
-
-        /// What sandboxed runs changed in the mods folder that will run without the sandbox, for a
-        /// question that lowers the level (ModsManifest.Question), each logged to `log` (the
-        /// start's log by default).
-        static string ModsChanged(Options o, string localAppData, string gameDir, List<string>? log = null)
-        {
-            var workshop = WorkshopContent(gameDir);
-            return ModsManifest.Question(localAppData, ModsFolder(o), rel => workshop != null ? Path.Combine(workshop, rel) : null, log ?? LaunchStep.Log);
-        }
-
-        /// The player said yes to lowering the level after the question listed what sandboxed runs
-        /// changed: it is not listed again.
-        static void ChangesSeen(string localAppData) => LaunchStep.Log.AddRange(ModsManifest.Seen(localAppData));
 
         /// Everything of the sandbox's taken back: each grant the ledger lists (kept or not), the
         /// ledger, and the AppContainer profile. For turning the sandbox off, and
@@ -266,6 +249,7 @@ namespace OniMoono.Host.Sandbox
             catch (Win32Exception e) { throw new SetupFailed(e.Message); }
             var sidBytes = Sids.Parse(sid);
             var capabilities = SandboxPlan.CapabilitiesFor(level);
+            if (TestHookSeam.SandboxCapabilities is { } test) capabilities = test(capabilities);
             lines.Add($"sandbox: AppContainer {profileName}, {sid}, LPAC, capabilities {string.Join(", ", capabilities)}, no child processes, job UI limits 0x{SandboxPlan.UiLimits:x}");
 
             var ledgerPath = GrantLedger.PathIn(localAppData);
@@ -277,7 +261,9 @@ namespace OniMoono.Host.Sandbox
             if (!File.Exists(exe)) throw new SetupFailed($"{exe} is missing");
             string documents = o.RunHome != null ? Path.Combine(Path.GetFullPath(o.RunHome), "Documents") : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string localLow = o.RunHome != null ? Path.Combine(Path.GetFullPath(o.RunHome), "AppData", "LocalLow") : WindowsFolders.LocalAppDataLow();
-            string gameDocuments = Path.Combine(documents, "Klei", "OxygenNotIncluded");
+            // The game's data folder: the launcher's Game data folder when one is chosen (it exists:
+            // Program.Main checked), else Documents'.
+            string gameDocuments = c.GameData ?? Path.Combine(documents, "Klei", "OxygenNotIncluded");
             string gameLocalLow = Path.GetFullPath(c.PersistentDataPath);
             Directory.CreateDirectory(gameDocuments);
             Directory.CreateDirectory(gameLocalLow);
@@ -285,7 +271,7 @@ namespace OniMoono.Host.Sandbox
             // by a mod in an earlier sandboxed start, and the grant would follow it.
             foreach (var folder in new[] { gameDocuments, gameLocalLow })
                 if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
-                    throw new SetupFailed($"{folder} is a junction or link, and the sandbox shares no folder through one");
+                    throw new SetupFailed($"{folder} is a junction or link, and the sandbox shares no folder through one") { Unexpected = false };
             try { SandboxWindows.CreateKey(c.PrefsKey); }
             catch (Win32Exception e) { throw new SetupFailed(e.Message); }
             string gameDir = Path.GetFullPath(c.GameDir);
@@ -316,7 +302,8 @@ namespace OniMoono.Host.Sandbox
                 Directory.Exists(nvidiaDrs) ? nvidiaDrs : null, nvidiaSection: Directory.Exists(nvidiaDrs));
             var plan = SandboxPlan.Make(new SandboxInputs(playerDir, gameDir, workshop, gameDocuments, gameLocalLow, c.PrefsKey, session,
                 policy.Folders, ReadableThrough, folder => ProgramFiles.FirstIn(folder), extra, preferences,
-                Own: [Path.Combine(localAppData, "oni-moono"), playerDir]));
+                Own: [Path.Combine(localAppData, "oni-moono"), playerDir],
+                NamedLog: NamedLog.ToShare(o.LogPath, [gameDocuments, gameLocalLow, .. extra.Where(e => e.Item2).Select(e => e.Item1)], ignoreCase: true)));
             // exFAT, FAT32: no permissions to grant, and none to keep the game from the rest of
             // the drive.
             if (plan.WithoutPermissions(SandboxWindows.Volume) is { } bare)
@@ -367,7 +354,8 @@ namespace OniMoono.Host.Sandbox
                             lines.Add($"sandbox: not shared: {g.Describe()} ({e.Message})");
                             continue;
                         }
-                        throw new SetupFailed($"{g.Kind.ToString().ToLowerInvariant()} {(g.Kind == GrantKind.Key ? @"HKEY_CURRENT_USER\" : "")}{g.Target} could not be shared with the sandbox: {e.Message}");
+                        throw new SetupFailed($"{g.Kind.ToString().ToLowerInvariant()} {(g.Kind == GrantKind.Key ? @"HKEY_CURRENT_USER\" : "")}{g.Target} could not be shared with the sandbox: {e.Message}",
+                            g.Kind is GrantKind.Folder or GrantKind.File && e is Win32Exception { NativeErrorCode: 5 } ? (StartText.SandboxNoAccess, [g.Target]) : null);
                     }
                 }
                 foreach (var r in plan.AlreadyReadable) lines.Add($"sandbox: no grant needed: {r} (every LPAC process may read it)");
@@ -424,6 +412,7 @@ namespace OniMoono.Host.Sandbox
                 }
                 else
                 {
+                    OniMoono.Desktop.Win32TitleBar.Dark = c.Settings.DarkTitleBar ?? EffectiveOptions.DefaultDarkTitleBar;
                     server.Present = present = new SandboxPresentServer(o.NoFocus, line => { lock (launcherLog) if (launcherLog.Count < 500) launcherLog.Add(line); });
                     lines.Add("sandbox: the launcher presents the game's pictures in its own window, where Steam's overlay draws (--sandbox-present-game: the game presents them itself)");
                     Environment.SetEnvironmentVariable(SandboxPresent.Variable, "launcher");
@@ -436,7 +425,7 @@ namespace OniMoono.Host.Sandbox
 
                 var handover = new SandboxChild.Handover(server.Name, gameDir, documents, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), localLow, c.PrefsKey,
                     BlockLog.PathIn(localAppData), playerDir, OniMoono.Host.Install.VersionedStart.UpdatesFrom, SandboxLevels.Name(level),
-                    UserFonts: preferences.Any(g => g.Target == userFonts) ? userFonts : null, GitHubVersion: OniMoono.Host.Install.VersionedStart.GitHubVersion);
+                    UserFonts: preferences.Any(g => g.Target == userFonts) ? userFonts : null, GitHubVersion: OniMoono.Host.Install.VersionedStart.GitHubVersion, GameData: c.GameData);
                 var commandLine = SandboxWindows.Quote(exe) + string.Concat(c.Args.Select(a => " " + SandboxWindows.Quote(a)));
                 // What lpacAppExperience lets the game write in the State Repository (app execution
                 // aliases, secondary tiles): recorded now, checked once the game ended.
@@ -537,7 +526,7 @@ namespace OniMoono.Host.Sandbox
             }
             var dataDir = Directory.GetDirectories(gameDir, "*_Data").FirstOrDefault() ?? Path.Combine(gameDir, "OxygenNotIncluded_Data");
             return Steam.SteamBroker.Start(c.Options.NativeOverrides, policy, level, dataDir, workshop, writable, readable,
-                Path.Combine(SandboxPolicy.FolderIn(localAppData), "steam-downloads"), lines, launcherLog);
+                Path.Combine(SandboxPolicy.FolderIn(localAppData), "steam-downloads"), lines, launcherLog, gameArguments: c.Options.GameArguments);
         }
 
         /// Every LPAC process reads the folder and each folder in it: a Workshop item's folder can

@@ -33,12 +33,8 @@ namespace OniMoono.Host.GameTweaks
             TweakInstall.Start(managed, System.IO.Path.Combine(AppContext.BaseDirectory, "OniMoono.GameTweaks.dll"), typeof(GameTweaks).Assembly, GameTweakNames.Checked);
 
         /// The tweaks `enabled` names, and the always-on patches (GameTweakNames.AlwaysOn) whatever it names.
-        public static void Install(IReadOnlySet<string> enabled, float renderScale)
+        public static void Install(IReadOnlySet<string> enabled)
         {
-            var windowPrefs = TypedAssembly.GetType("OniMoono.GameTweaks.WindowResolutionPrefs", throwOnError: true)!;
-            windowPrefs.GetField("Scale")!.SetValue(null, renderScale);
-            windowPrefs.GetField("NativeWidth")!.SetValue(null, (Func<int>)(() => OniMoono.Engine.Platform.PlatformServices.Current.WindowFramebufferWidth));
-            windowPrefs.GetField("NativeHeight")!.SetValue(null, (Func<int>)(() => OniMoono.Engine.Platform.PlatformServices.Current.WindowFramebufferHeight));
             backgroundSave = enabled.Contains(BackgroundSave.Name) && Available(BackgroundSave.Name);
             foreach (var (name, install, log) in Installers(n => (enabled.Contains(n) || GameTweakNames.AlwaysOn.Contains(n)) && Available(n)))
             {
@@ -97,6 +93,8 @@ namespace OniMoono.Host.GameTweaks
                 yield return (name, h =>
                 {
                     if (name == GameTweakNames.CompactReportEntries) ReportScans();
+                    if (name == GameTweakNames.LoadPump) LoadPumpBridge();
+                    if (name == GameTweakNames.SoundFallback) SoundFallbackBridge();
                     if (!(bool)typedInstall.Invoke(null, [h, name])!) throw new InvalidOperationException($"OniMoono.GameTweaks has no tweak {name}");
                 }, true);
             }
@@ -136,6 +134,28 @@ namespace OniMoono.Host.GameTweaks
             });
             type.GetField("ModAccess")!.SetValue(null, (Func<System.Reflection.Assembly, string?>)ReportAccessScan.ModAccess);
             type.GetField("GameSites")!.SetValue(null, (Func<string[]>)(() => sites.Result));
+        }
+
+        /// pump-during-loads' engine side (OniMoono.GameTweaks.LoadPump): on the main thread the
+        /// colony load's progress for the hang watcher (Breadcrumbs.LoadProgressed), and the
+        /// engine's pump (MainThreadPump), as its own long steps take the window's messages.
+        static void LoadPumpBridge()
+        {
+            var type = TypedAssembly.GetType("OniMoono.GameTweaks.LoadPump", throwOnError: true)!;
+            type.GetField("MainThreadStep")!.SetValue(null, (Func<bool>)(() =>
+            {
+                if (!Threads.IsMainThread) return false;
+                Breadcrumbs.LoadProgressed();
+                return true;
+            }));
+            type.GetField("Pump")!.SetValue(null, (Action)OniMoono.Engine.Platform.MainThreadPump.Maybe);
+        }
+
+        /// sound-fallback's Windows step (FmodDeviceNotices), for OniMoono.GameTweaks.SoundFallback.
+        static void SoundFallbackBridge()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            TypedAssembly.GetType("OniMoono.GameTweaks.SoundFallback", throwOnError: true)!.GetField("DeviceNotices")!.SetValue(null, (Func<string?>)FmodDeviceNotices.Prepare);
         }
 
         /// background-save's colony summary, built against the game's types

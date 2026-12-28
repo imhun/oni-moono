@@ -8,7 +8,7 @@ How to build, run and test Moono from source. If you just want to play, the
 - Linux x64 with an OpenGL 4.5 driver. The Windows test player is built from WSL (its
   `OniMoono.exe` with the Visual Studio C++ build tools on the Windows side), and runs on
   Windows x64 with an OpenGL 4.5 driver and the .NET 10 runtime.
-- The .NET SDK pinned in `global.json` (10.0.402, or a later patch release). The scripts use
+- The .NET SDK pinned in `global.json` (10.0.405, or a later patch release). The scripts use
   `~/.dotnet/dotnet` if it exists.
 - The Linux build of Oxygen Not Included, U60 build 766861, expected at
   `~/projects/oni-linux-766861`. To use another location, set
@@ -25,8 +25,14 @@ dotnet build src/OniMoono.Host -c Release
 ```
 
 Both write to `out/bin/<project>/<config>/`. The host's output has everything needed to run: the
-engine, BRUTAL's native libraries, and the Unity module facades in `engine/`. The host carries
+engine, its native libraries, and the Unity module facades in `engine/`. The host carries
 its own copy of the engine, so after changing the engine, rebuild the host too.
+
+The Linux and macOS players' native libraries (GLFW, FreeType, SDL and the others) are built from
+pinned sources by `scripts/build-native-libs-unix.sh`, which the builds run themselves: in Docker on
+Linux, with Xcode's command line tools on a Mac. The
+first build takes several minutes; the files are then kept in `~/.cache/oni-moono/native-libs` for every
+checkout.
 
 `scripts/build-engine.sh [debug|release]` also lays out `out/engine` (the engine and its facades
 without the host), which the API conformance check reads. `scripts/build-packages.sh` builds our
@@ -64,8 +70,8 @@ The player's options come from three places, in this order:
 1. Built-in defaults.
 2. The settings file `<persistentDataPath>/oni-moono/settings.json`, which the main menu's Moono
    Tweaks screen writes.
-3. The command line: `--game-tweak exact|all|none|NAME|-NAME` (repeatable; any of them sets the
-   whole set), `--splash moo|none`, `--frame-stats` and `--log-paths hidden|full`.
+3. The command line: `--game-tweak performance|exact|none|NAME|-NAME` (repeatable; any of them
+   sets the whole set; `all` is `performance`'s older name), `--splash moo|none`, `--frame-stats` and `--log-paths hidden|full`.
 
 `--no-tweaks-menu` leaves the Moono Tweaks button off the main menu, as in the original.
 
@@ -84,8 +90,10 @@ player's defaults nor a settings file in the run home changes what a test measur
 
 Logs and diagnostics:
 
-- `Player.log` keeps its first 20 MB and its last 20 MB or so, cut with a banner between them.
-  `ONI_LOG_FULL=1` keeps all of it.
+- `Player.log` keeps its first 20 MB and its last 20 MB or so, cut with a banner between them,
+  and each line's first 64 KB. A run of the same message keeps its first copy and a line
+  counting the rest: `(previous line repeated N more times since TIME)`. `ONI_LOG_FULL=1` keeps
+  all of it.
 - `ONI_LOG_ERRORS=FILE` also writes the first line of each logged error to FILE
   (`scripts/qa.sh` reads it: the log writes such errors as plain lines).
 - More diagnostics (`--trace-exceptions`, `--dump-hierarchy`, `ONI_OBJECT_CENSUS`, …) are in
@@ -103,6 +111,10 @@ To play through Steam like a player does, run `./build.sh` (Linux, macOS) or `bu
 - The build uses a .NET SDK of `global.json`'s version (a later patch release works too), or
   installs one for the user (`~/.dotnet`, `%LOCALAPPDATA%\Microsoft\dotnet`; no root or
   administrator), showing what it downloads and from where.
+- The native libraries are built from source too: on Linux with Docker, on a Mac with Xcode's
+  command line tools, on Windows with Git's Bash, the Visual Studio C++ build
+  tools and Python 3. Without those, set `ONI_NATIVE_LIBS` to the player folder of a release for
+  the same system.
 - Moono's own `OniMoono` is built where a C compiler is there (`cc`; clang from Xcode's command
   line tools; MSVC from the Visual Studio C++ build tools), else the SDK's apphost stays.
 
@@ -194,14 +206,15 @@ scripts/run-windows.sh         # from WSL: a test run on the Windows install
   stub's only exports; its icon, manifest, version, subsystem and imports; the DLL's exports and
   resources). `build-windows.sh` and `release.sh` run it, and `check.sh` runs it on
   `out/win/host` when there is one.
-- **Native libraries.** `scripts/build-native-libs.sh DEST` builds vma.dll and
-  shaderc_shared.dll the same way, from pinned source archives
+- **Native libraries.** `scripts/build-native-libs.sh DEST` builds GLFW, stb, FreeType, SDL 3,
+  SDL3_ttf, VMA, shaderc and SPIRV-Tools the same way, from pinned source archives
   (`src/OniMoono.NativeLibs/sources.sh`, checked against their SHA-256), with the static C
-  runtime, and puts them over the packages' in DEST (#126). It needs the build tools' CMake and
-  Ninja and Python 3 on the Windows PATH, and keeps the DLLs in `out/native-libs/KEY`, so only a
+  runtime (#126), and puts the DLLs in DEST. `dotnet build -r win-x64` alone has none of them. It needs the build tools' CMake and
+  Ninja and Python 3 on the Windows PATH, and keeps the DLLs in `out/native-libs/NAME-KEY`, so only a
   change to the pins or build files builds them again (a few minutes).
   `scripts/check-windows-natives.py DIR` checks that no DLL in DIR imports MSVCP140.dll or
-  VCRUNTIME140_1.dll and that the two export the packages' C API; `build-windows.sh` and
+  VCRUNTIME140_1.dll that they are all there, and that they export their C API
+  (`src/OniMoono.NativeLibs/*.exports`); `build-windows.sh` and
   `release.sh` run both.
 - **Crash check.** `scripts/check-native-crash.sh` (also in `check.sh`) crashes the player on
   purpose with the test hooks' `--test-native-crash WHERE` ("Test hooks" below) and checks the crash lines and minidump in its log
@@ -211,7 +224,12 @@ scripts/run-windows.sh         # from WSL: a test run on the Windows install
   window off every screen (never activated, not on the taskbar) whose thread stops taking its
   messages, and check the hang dump, the record of an end by Windows (0xCFFFFFFF) or the line
   the game logs once it answers again, an end 12 s after a hang naming the session's hang dump,
-  `--crash-dumps off`, and that hang and crash dumps are pruned apart. It checks the crash
+  `--crash-dumps off`, and that hang and crash dumps are pruned apart. `hang-load` marks a
+  colony load: a hang while the load's progress moves writes no dump, and one whose load stands
+  still gets its dump 15 s after the last move. `hang-update`, in a
+  resumed colony, spins in a script's Update: the hang line must name
+  `HangingScript.Update` from the breadcrumbs, and `moono crash --symbols` must read the
+  spinning method from the triage hang dump's managed stack. It checks the crash
   window offscreen (`--crash-dialog-render` PNGs, its zip and issue link, a hang's zip with its
   hang dump, a session's hang dumps picked into the zip (`--hang-dump`), the page for a file Windows blocked) and that no crash
   case leaves one open. `fastfail-reported`, `gs` and `abort` run with Windows Error Reporting
@@ -223,6 +241,14 @@ scripts/run-windows.sh         # from WSL: a test run on the Windows install
   game four times) calls the game's `App.Restart` in a temporary versioned install and in a
   player folder made from the build output, and checks that the Restarter started the entry
   point (or the player) again with exactly the same arguments. Run it through runq (`--kind linux-player` or `--kind windows`).
+- **Workshop install check.** `scripts/check-workshop-install.py` (Linux, about 20 s; not in
+  `check.sh`) lays the built host out as the Workshop item in a made-up Steam library and runs
+  the real programs up to the launcher: a first install, an update, an install from an earlier
+  layout, a pinned version, a version that can't start, and a damaged item. `--from TAG` adds a
+  real release updating itself to this build, and `--menu` a start without the launcher to the
+  main menu. Run it with both when `src/OniMoono.Host/Install` changes, and before a release.
+  `scripts/check-update-windows.sh` (after `scripts/build-windows.sh release`) does an update
+  between two versions on Windows, where the older one's files are in use until the next start.
 
 The Windows player uses the Windows build's data, whose shaders include OpenGL programs
 alongside the Direct3D ones. `run-windows.sh` copies `out/win` to `%TEMP%\oni-brutal` and starts
@@ -233,7 +259,10 @@ data, Steam account and speakers:
   `HKCU\Software\OniMoonoTests\<run home>` (runq removes its jobs' keys). One value is real: the
   Windows Error Reporting helper's, which Windows reads from one key only; the watcher removes
   it when the run's game added it (ARCHITECTURE §7, "Native crashes")
-- the Steam stub replaces `steam_api64.dll` (`ONI_STEAM_STUB` names another one)
+- the Steam stub replaces `steam_api64.dll` (`ONI_STEAM_STUB` names another one). It owns no
+  DLC; for a run home whose save needs DLC (`windows-run-home.sh` reads the save's header)
+  `run-windows.sh` takes the all-DLC one in `out/local-tools/steamstub-dlc-win`, and warns when
+  there is none: without it a Spaced Out save loads in base-game mode, where SimDLL fast-fails
 - `--audio-wav` (the test hooks') writes the game's sound to `fmodoutput.wav` there
 
 To compare against the original Windows player under the same isolation:
@@ -319,7 +348,10 @@ Nothing from the zip is run. Then it prints:
   no exception context, and a `BREAKPOINT_80000003` bucket. When the faulting thread has a
   `FaultingExceptionFrame`, a second cdb pass takes the fault's context from it (`.cxr` at the
   frame + 0x20), and the summary gives that stack, the faulting instruction and a bucket of
-  the exception code and top frame. Game methods SOS cannot name get their names from the
+  the exception code and top frame. Without that frame (a fault in the runtime's own code, as a
+  background GC thread's), the dump's threads' stacks are searched for a fault still in
+  KiUserExceptionDispatcher's frame (its CONTEXT at the frame, the record 0x4F0 above it), even
+  without cdb, and the second pass takes the context from there. Game methods SOS cannot name get their names from the
   frozen game build's assemblies, by token, in the order the host's load-time rewrite gives
   them. SOS is the
   Windows `sos.dll` of a `dotnet-sos` install on the Windows side, else of a `dotnet-sos` or
@@ -327,7 +359,11 @@ Nothing from the zip is run. Then it prints:
   `out/moono-cache/sos/`. The raw output goes beside the zip as `cdb-DUMP.txt`. A
   Linux createdump core gets its signal, its thread count and the files it mapped, the
   graphics drivers among them, plus its `crashreport.json` when the zip has one. gdb or lldb
-  runs on it when installed.
+  runs on it when installed. A macOS Mach-O core (the game's own or createdump's) gets its
+  threads, the crashed one first, each walked by its frame records and named by the core's
+  `all image infos` note (image and offset; generated code as frames outside every image), and
+  the graphics images it mapped. `--symbols DIR` takes a local player folder in place of the
+  release's (a build of our own, `out/win/host`).
 - **Likely duplicates.** Issues of oni-moono and oni-moono-crashes, open and closed, ranked by
   the same crash window signature or title, the same faulting module and offset, shared top
   managed frames and the same exception type.
@@ -416,6 +452,7 @@ check-windows-host: no native host changes"). Some of the rules:
 | `src/OniMoono.GameTweaks/**`, `src/OniMoono.Host/GameTweaks/**` | the build, lint, `OniMoono.UnityEngine.Tests`, `check-types`, `check-tweaks` |
 | `translations/**` | the same without `check-types`, with the macOS publishes |
 | other `src/**`, the props files, `global.json`, `OniMoono.slnx` | every step but the script tests |
+| `tools/CHeaderCheckGen/**`, `scripts/c-header-check*.sh` | the build, lint, the script tests and `c-header-check` (our OpenGL, FreeType and SDL declarations against the official headers) |
 | `tests/SUITE/**` | the build, lint and that suite; `tests/Shared/**` all three suites |
 | `tests/scripts/**`, `tests/e2e/**`, `scripts/**`, `.github/**`, `ci/**` | lint and the script tests, plus the step a script belongs to (`check-tweaks.sh`, `stub-lock.py`, ...) |
 | `scripts/check.sh`, `check-plan.py`, `env.sh`, `contain.sh` | every step |
@@ -478,7 +515,9 @@ original or both, and checks what came of it.
   login), as `e2e.py` and `qa.sh` do before a run. `scripts/fixtures.py bless PATH` uploads a
   new or re-blessed one and updates the manifest.
 - **Mod sweeps.** `scripts/mod-sweep.py NAME` runs Workshop mods in batches through the same
-  machinery, in both players, and bisects failing batches.
+  machinery, in both players, and bisects failing batches. Ours plays in Moono's sandbox at
+  `standard` (`--sandbox LEVEL`, or `off`), as mod specs do by default; a mod that fails there
+  runs once more outside it, to tell a sandbox-only failure from one of ours.
   `scripts/modtable.py > docs/MOD_COMPATIBILITY.md` regenerates the compatibility table from the
   results.
 
@@ -516,8 +555,10 @@ The hooks hold:
 - The options `--test-native-crash WHERE[:FRAME]`, `--dxgi-fault WHAT` and `--audio-wav DIR`.
 - Every `ONI_TEST_*` variable: hangs, restarts and the slow quit (`ONI_TEST_HANG`,
   `ONI_TEST_APP_RESTART`, `ONI_TEST_QUIT_DELAY_MS`), `ONI_TEST_STALL_FENCE`, the smooth camera's
-  raw input source, stalls and input trace (`ONI_TEST_CAMERA_INPUT`, `ONI_TEST_STALLS`,
-  `ONI_TEST_INPUT_TRACE`),
+  raw input source, posted pointer, stalls and input trace (`ONI_TEST_CAMERA_INPUT`,
+  `ONI_TEST_CAMERA_POINTER`, `ONI_TEST_STALLS`, `ONI_TEST_INPUT_TRACE`), its uneven frames, late
+  handovers and late input (`ONI_TEST_CAMERA_FRAMES`, `ONI_TEST_CAMERA_HANDOVER_DELAY`,
+  `ONI_TEST_CAMERA_INPUT_DELAY`),
   `ONI_TEST_NO_MONITOR`, and the GitHub
   updater's (`ONI_TEST_GITHUB_INSTALL`, `ONI_TEST_GITHUB_URL`, `ONI_TEST_GITHUB_UPDATE`,
   `ONI_TEST_GITHUB_ROOT`, `ONI_TEST_FORWARD_LOG`).
@@ -551,7 +592,7 @@ deletes a copy an earlier build left. `scripts/release.sh` sets `MOONO_TEST_HOOK
 `build.sh` and `build.ps1`. The same switch builds the native executables with
 `MOONO_NO_TEST_HOOKS` (`build-linux.sh`, `build-mac.sh`, `build.cmd`). That define leaves out
 `moono_crash_test` and its export, which `--test-native-crash` calls, and the native test
-variables: `ONI_TEST_DUMP_NO_READ`, `ONI_TEST_DUMP_ADD_MS`, `ONI_TEST_WER_POSITIONAL`, `ONI_MOONO_TEST_MACOS_VERSION`,
+variables: `ONI_TEST_DUMP_NO_READ`, `ONI_TEST_DUMP_ADD_MS`, `ONI_TEST_HANG_DUMP`, `ONI_TEST_WER_POSITIONAL`, `ONI_MOONO_TEST_MACOS_VERSION`,
 `ONI_MOONO_TEST_ALERT_SECONDS` and the crash window's `ONI_MOONO_CRASH_OPEN`. It also compiles
 the loader mod without `ONI_MOONO_LOADER_TEST_FAILURE`: the Workshop workflow builds it with
 `-p:MoonoTestHooks=false`.

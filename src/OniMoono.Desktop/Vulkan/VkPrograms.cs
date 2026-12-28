@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Brutal.VulkanApi;
+using static OniMoono.Desktop.Vulkan.Vk;
 using OniMoono.Assets.Shaders;
 using OniMoono.Desktop.Gl;
 using OniMoono.Engine;
@@ -41,7 +41,7 @@ namespace OniMoono.Desktop.Vulkan
         public (int Location, int Channel, char Kind)[] Inputs;
         /// Set 1 per uniform stream buffer the draws' constants were written to, with the pool
         /// it came from.
-        public readonly Dictionary<nint, (VkDescriptorPool Pool, VkDescriptorSet Set)> UniformSets = new();
+        public readonly Dictionary<ulong, (VkDescriptorPool Pool, VkDescriptorSet Set)> UniformSets = new();
         public string Name;
         public int Id;
 
@@ -50,16 +50,16 @@ namespace OniMoono.Desktop.Vulkan
             foreach (var (pool, set) in UniformSets.Values)
             {
                 var s = set;
-                vk.Device.PInvoke.vkFreeDescriptorSets.Invoke(vk.Device.Handle, pool, 1, &s);
+                vk.Device.Fn.vkFreeDescriptorSets(vk.Device.Handle, pool, 1, &s);
             }
             UniformSets.Clear();
-            if (!PushTemplate.IsNull()) vk.Device.DestroyDescriptorUpdateTemplate(PushTemplate, null);
+            if (!PushTemplate.IsNull) vk.Device.DestroyDescriptorUpdateTemplate(PushTemplate);
             PushTemplate = default;
-            if (!Layout.IsNull()) vk.Device.DestroyPipelineLayout(Layout, null);
-            if (!TextureSet.IsNull()) vk.Device.DestroyDescriptorSetLayout(TextureSet, null);
-            if (!UniformSet.IsNull()) vk.Device.DestroyDescriptorSetLayout(UniformSet, null);
-            if (!Vertex.IsNull()) vk.Device.DestroyShaderModule(Vertex, null);
-            if (!Fragment.IsNull()) vk.Device.DestroyShaderModule(Fragment, null);
+            if (!Layout.IsNull) vk.Device.DestroyPipelineLayout(Layout);
+            if (!TextureSet.IsNull) vk.Device.DestroyDescriptorSetLayout(TextureSet);
+            if (!UniformSet.IsNull) vk.Device.DestroyDescriptorSetLayout(UniformSet);
+            if (!Vertex.IsNull) vk.Device.DestroyShaderModule(Vertex);
+            if (!Fragment.IsNull) vk.Device.DestroyShaderModule(Fragment);
             Layout = default;
             TextureSet = UniformSet = default;
             Vertex = Fragment = default;
@@ -156,7 +156,7 @@ namespace OniMoono.Desktop.Vulkan
         /// driver whose vkCreateDescriptorPool aborts then (VkContext.PoolsAbortWithoutRoom).
         public VkDescriptorSet UniformSet(VkProgram p, VkBuffer buffer)
         {
-            if (p.UniformSets.TryGetValue(buffer.VkHandle, out var known)) return known.Set;
+            if (p.UniformSets.TryGetValue(buffer.Value, out var known)) return known.Set;
             var layout = p.UniformSet;
             VkDescriptorSet set = default;
             VkDescriptorPool pool = default;
@@ -177,16 +177,16 @@ namespace OniMoono.Desktop.Vulkan
                     uniformPools.Add(vk.Device.CreateDescriptorPool(new VkDescriptorPoolCreateInfo
                     {
                         Flags = VkDescriptorPoolCreateFlags.FreeDescriptorSetBit, MaxSets = 2048, PoolSizeCount = 1, PoolSizes = &size,
-                    }, null));
+                    }));
                 }
                 pool = uniformPools[^1];
                 var info = new VkDescriptorSetAllocateInfo { DescriptorPool = pool, DescriptorSetCount = 1, SetLayouts = &layout };
-                var r = vk.Device.PInvoke.vkAllocateDescriptorSets.Invoke(vk.Device.Handle, &info, &set);
+                var r = vk.Device.Fn.vkAllocateDescriptorSets(vk.Device.Handle, &info, &set);
                 if (r == VkResult.Success) break;
                 if (r != VkResult.ErrorOutOfPoolMemory && r != VkResult.ErrorFragmentedPool) VkCheck.Ok(r, "vkAllocateDescriptorSets");
             }
             Write(p, set, buffer, 0, VkDescriptorType.UniformBufferDynamic);
-            p.UniformSets[buffer.VkHandle] = (pool, set);
+            p.UniformSets[buffer.Value] = (pool, set);
             return set;
         }
 
@@ -201,16 +201,16 @@ namespace OniMoono.Desktop.Vulkan
             {
                 infos[i] = new VkDescriptorBufferInfo
                 {
-                    Buffer = buffer, Offset = (Brutal.ByteSize64)(offset + (starts.IsEmpty ? 0 : starts[i])), Range = (Brutal.ByteSize64)p.Uniforms[i].Size,
+                    Buffer = buffer, Offset = (ulong)(offset + (starts.IsEmpty ? 0 : starts[i])), Range = (ulong)p.Uniforms[i].Size,
                 };
-                writes[i] = new VkWriteDescriptorSet { DstSet = set, DstBinding = p.Uniforms[i].Binding, DescriptorCount = 1, DescriptorType = type, BufferInfo = &infos[i] };
+                writes[i] = new VkWriteDescriptorSet { DstSet = set, DstBinding = (uint)(p.Uniforms[i].Binding), DescriptorCount = 1, DescriptorType = type, BufferInfo = &infos[i] };
             }
-            vk.Device.PInvoke.vkUpdateDescriptorSets.Invoke(vk.Device.Handle, n, writes, 0, null);
+            vk.Device.Fn.vkUpdateDescriptorSets(vk.Device.Handle, (uint)n, writes, 0, null);
         }
 
         public void Dispose()
         {
-            foreach (var pool in uniformPools) vk.Device.DestroyDescriptorPool(pool, null);
+            foreach (var pool in uniformPools) vk.Device.DestroyDescriptorPool(pool);
             uniformPools.Clear();
             compiler?.Dispose();
             compiler = null;
@@ -288,8 +288,20 @@ namespace OniMoono.Desktop.Vulkan
                 NotDrawn(shader, variant.Keywords, "stages other than a vertex and a fragment stage");
                 return program;
             }
+            var fragmentSpirv = fragment.Spirv;
+            // The Duplicants' fragment stage with three more atlases, and their textures in the
+            // parameter table the bindings are read from (HumanAtlases, HumanAtlasSpirv).
+            if (HumanAtlases.Applies(shader))
+            {
+                if (HumanEdit(shader, blobIndex) is { } edit)
+                {
+                    fragmentSpirv = edit.Spirv;
+                    parameters = parameters.WithTextures(edit.Added);
+                }
+                else HumanAtlases.NotEdited(shader.ShaderName, "Vulkan program of another shape");
+            }
             var vi = SpirvReflection.Interface(vertex.Spirv);
-            var fi = SpirvReflection.Interface(fragment.Spirv);
+            var fi = SpirvReflection.Interface(fragmentSpirv);
             if (vi.DepthCompare || fi.DepthCompare)
             {
                 NotDrawn(shader, variant.Keywords, "shadow (depth-comparison) samplers");
@@ -386,7 +398,75 @@ namespace OniMoono.Desktop.Vulkan
                 Uniforms = uniforms.OrderBy(u => u.Binding).ToArray(),
                 Inputs = inputs.ToArray(),
             };
-            return Finish(program, vkProgram, vertex.Spirv, fragment.Spirv);
+            return Finish(program, vkProgram, vertex.Spirv, fragmentSpirv);
+        }
+
+        /// The Duplicants' programs edited (HumanAtlasSpirv), by shader and blob; null for one that
+        /// does not take the edit. Made once, by the probe or the first build.
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ShaderNative, Dictionary<int, (byte[] Spirv, ShaderTextureParameter[] Added)?>> humanEdits = new();
+
+        static (byte[] Spirv, ShaderTextureParameter[] Added)? HumanEdit(ShaderNative shader, int blobIndex)
+        {
+            var edits = humanEdits.GetOrCreateValue(shader);
+            lock (edits)
+            {
+                if (edits.TryGetValue(blobIndex, out var known)) return known;
+                (byte[], ShaderTextureParameter[])? edit = null;
+                var programs = shader.ProgramsFor(ShaderNative.VulkanPlatform);
+                var (pass, variant) = Find(shader, blobIndex);
+                if (programs != null && pass != null)
+                {
+                    var vp = programs.Vulkan(blobIndex);
+                    var parameters = programs.Parameters(pass.Data, "progVertex", variant.ParameterBlobIndex);
+                    var vertex = vp.Stages.FirstOrDefault(s => s.Index == 0);
+                    var fragment = vp.Stages.FirstOrDefault(s => s.Index == 1);
+                    var last = parameters.Textures.Find(t => t.Name == HumanAtlasPatch.LastAtlas);
+                    if (vertex != null && fragment != null && last.Name != null)
+                    {
+                        // The bindings after the last either stage uses in atlas12's set.
+                        int set = (last.Index >> 16) & 0xFF, next = 0;
+                        foreach (var d in SpirvReflection.Interface(vertex.Spirv).Descriptors.Concat(SpirvReflection.Interface(fragment.Spirv).Descriptors))
+                            if (d.Set == set) next = Math.Max(next, d.Binding + 1);
+                        edit = HumanAtlasSpirv.Fragment(fragment.Spirv, parameters.Textures, next);
+                    }
+                }
+                edits[blobIndex] = edit;
+                return edit;
+            }
+        }
+
+        /// The Vulkan device's probe (HumanAtlases.Decide): every program of the shader the device
+        /// draws takes the edit (its GLCore text's on the GLCore route), and the edited programs
+        /// fit the device's per-stage limits (every binding is seen by both stages).
+        public static bool HumanProbe(ShaderNative shader, VkPhysicalDeviceLimits limits)
+        {
+            if (PlatformOf(shader) != ShaderNative.VulkanPlatform) return HumanAtlases.GlCoreProbe(shader);
+            if (!SpirvTools.Available)
+            {
+                EngineLog.Engine("duplicant atlases: SPIRV-Tools (SPIRV-Tools-shared) did not load; Unity's Vulkan programs are drawn as shipped");
+                return false;
+            }
+            int count = 0;
+            foreach (var sub in shader.SubShaders)
+                foreach (var pass in sub.Passes)
+                    foreach (var v in pass.VulkanVariants)
+                    {
+                        if (HumanEdit(shader, v.BlobIndex) is not { } edit) return false;
+                        var programs = shader.ProgramsFor(ShaderNative.VulkanPlatform);
+                        var vertex = programs.Vulkan(v.BlobIndex).Stages.First(s => s.Index == 0);
+                        var descriptors = new Dictionary<(int, int), SpirvReflection.DescriptorKind>();
+                        foreach (var d in SpirvReflection.Interface(vertex.Spirv).Descriptors.Concat(SpirvReflection.Interface(edit.Spirv).Descriptors)) descriptors[(d.Set, d.Binding)] = d.Kind;
+                        int images = descriptors.Values.Count(k => k is SpirvReflection.DescriptorKind.SampledImage or SpirvReflection.DescriptorKind.CombinedImageSampler);
+                        int samplers = descriptors.Values.Count(k => k is SpirvReflection.DescriptorKind.Sampler or SpirvReflection.DescriptorKind.CombinedImageSampler);
+                        if (images > limits.MaxPerStageDescriptorSampledImages || samplers > limits.MaxPerStageDescriptorSamplers)
+                        {
+                            EngineLog.Engine($"duplicant atlases: the edited Vulkan program takes {images} sampled images and {samplers} samplers a stage; "
+                                + $"the device has maxPerStageDescriptorSampledImages {limits.MaxPerStageDescriptorSampledImages}, maxPerStageDescriptorSamplers {limits.MaxPerStageDescriptorSamplers}");
+                            return false;
+                        }
+                        count++;
+                    }
+            return count > 0;
         }
 
         /// The program's ids and Vulkan objects; on failure nothing is kept (the caller logs).
@@ -424,11 +504,14 @@ namespace OniMoono.Desktop.Vulkan
                 NotDrawn(shader, variant.Keywords, "a geometry stage");
                 return program;
             }
+            // The Duplicants' shader on this route (ONI_VULKAN_ROUTE=glcore): its GLCore text edited
+            // as OpenGL's is (HumanAtlases).
+            var fragmentSource = HumanAtlases.Fragment(shader, variant.VertexSource, variant.FragmentSource);
             compiler ??= new VkShaderCompiler();
             VkShaderCompiler.Compiled compiled;
             try
             {
-                compiled = compiler.Compile(variant.VertexSource, variant.FragmentSource, shader.ShaderName);
+                compiled = compiler.Compile(variant.VertexSource, fragmentSource, shader.ShaderName);
             }
             catch (NotSupportedException e)
             {
@@ -578,33 +661,33 @@ namespace OniMoono.Desktop.Vulkan
             var uniformType = p.DynamicUniforms ? VkDescriptorType.UniformBufferDynamic : VkDescriptorType.UniformBuffer;
             var textures = stackalloc VkDescriptorSetLayoutBinding[Math.Max(1, p.Slots.Length)];
             for (int i = 0; i < p.Slots.Length; i++)
-                textures[i] = new VkDescriptorSetLayoutBinding { Binding = p.Slots[i].Binding, DescriptorType = p.Slots[i].Type, DescriptorCount = 1, StageFlags = stages };
+                textures[i] = new VkDescriptorSetLayoutBinding { Binding = (uint)p.Slots[i].Binding, DescriptorType = p.Slots[i].Type, DescriptorCount = 1, StageFlags = stages };
             p.TextureSet = vk.Device.CreateDescriptorSetLayout(new VkDescriptorSetLayoutCreateInfo
             {
-                BindingCount = p.Slots.Length, Bindings = textures, Flags = p.Push ? VkDescriptorSetLayoutCreateFlags.PushDescriptorBitKHR : 0,
-            }, null);
+                BindingCount = (uint)p.Slots.Length, Bindings = textures, Flags = p.Push ? VkDescriptorSetLayoutCreateFlags.PushDescriptorBit : 0,
+            });
             var uniforms = stackalloc VkDescriptorSetLayoutBinding[Math.Max(1, p.Uniforms.Length)];
             for (int i = 0; i < p.Uniforms.Length; i++)
-                uniforms[i] = new VkDescriptorSetLayoutBinding { Binding = p.Uniforms[i].Binding, DescriptorType = uniformType, DescriptorCount = 1, StageFlags = stages };
-            p.UniformSet = vk.Device.CreateDescriptorSetLayout(new VkDescriptorSetLayoutCreateInfo { BindingCount = p.Uniforms.Length, Bindings = uniforms }, null);
+                uniforms[i] = new VkDescriptorSetLayoutBinding { Binding = (uint)(p.Uniforms[i].Binding), DescriptorType = uniformType, DescriptorCount = 1, StageFlags = stages };
+            p.UniformSet = vk.Device.CreateDescriptorSetLayout(new VkDescriptorSetLayoutCreateInfo { BindingCount = (uint)p.Uniforms.Length, Bindings = uniforms });
             var sets = stackalloc VkDescriptorSetLayout[2] { p.TextureSet, p.UniformSet };
-            p.Layout = vk.Device.CreatePipelineLayout(new VkPipelineLayoutCreateInfo { SetLayoutCount = 2, SetLayouts = sets }, null);
+            p.Layout = vk.Device.CreatePipelineLayout(new VkPipelineLayoutCreateInfo { SetLayoutCount = 2, SetLayouts = sets });
             if (p.Push && p.Slots.Length > 0)
             {
                 var entries = stackalloc VkDescriptorUpdateTemplateEntry[p.Slots.Length];
                 VkTextureSet.TemplateEntries(p.Slots, entries);
                 p.PushTemplate = vk.Device.CreateDescriptorUpdateTemplate(new VkDescriptorUpdateTemplateCreateInfo
                 {
-                    DescriptorUpdateEntryCount = p.Slots.Length, DescriptorUpdateEntries = entries, TemplateType = VkDescriptorUpdateTemplateType.PushDescriptors,
+                    DescriptorUpdateEntryCount = (uint)p.Slots.Length, DescriptorUpdateEntries = entries, TemplateType = VkDescriptorUpdateTemplateType.PushDescriptors,
                     DescriptorSetLayout = p.TextureSet, PipelineBindPoint = VkPipelineBindPoint.Graphics, PipelineLayout = p.Layout, Set = 0,
-                }, null);
+                });
             }
         }
 
         public VkShaderModule Module(byte[] spirv)
         {
             fixed (byte* code = spirv)
-                return vk.Device.CreateShaderModule(new VkShaderModuleCreateInfo { CodeSize = (Brutal.ByteSize64)spirv.Length, Code = (int*)code }, null);
+                return vk.Device.CreateShaderModule(new VkShaderModuleCreateInfo { CodeSize = (nuint)spirv.Length, Code = (uint*)code });
         }
     }
 }

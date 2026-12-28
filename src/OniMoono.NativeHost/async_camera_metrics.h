@@ -103,6 +103,8 @@ typedef struct {
     int path;
     /* The last picture's present time, for the trace's line (camera_motion_path). */
     double traceShown;
+    /* The world's limits the trace's last L line gave (camera_motion_limits). */
+    float traceLimits[5];
 } CameraMotionTracker;
 
 /* The trace (the test hooks; scripts/camera-smoothness.py): with ONI_TEST_CAMERA_TRACE=PATH the
@@ -111,9 +113,27 @@ typedef struct {
  *   P shown at moved x y size height period   a picture presented at `shown`, drawn for the
  *                                             refresh at `at`: the view's center and half height
  *                                             in world units, the picture's height in pixels
- *   H time jump glided moving                 a game frame handed over: the view's jump in pixels
+ *   H time jump glided moving flight          a game frame handed over: the view's jump in pixels;
+ *                                             flight 1 when the frame's path is the game's own
+ *                                             flight (isTargetPosSet: a message focusing it, Home)
  *   I time                                    an input event that steered the view
  *   D pictures refreshes                      the display's count for a run of moved pictures
+ *   L time left bottom width height aspect    the limits ConstrainToWorld keeps the view in from
+ *                                             the game frame handed over then on (when changed;
+ *                                             width 0: none): where the view stops at an edge
+ *   Q id                                      the last P line's present (its present count)
+ *   R present refresh sync time               the display's statistics (DXGI's frame statistics):
+ *                                             present `present` reached the screen at refresh
+ *                                             `refresh`; refresh `sync` began at `time`
+ *   X time drawnFor kind jump buttons | ...   (Windows) a handover that glided: the last
+ *                                             trajectory's pose at the new one's start, both
+ *                                             trajectories' poses at the handover, and each
+ *                                             trajectory (start, frame time, smoothDt, pose, pan,
+ *                                             duration, keys held, drive frames, flight)
+ *   Y time event drawnFor button pixels | ... (Windows) the launcher's steer of a key or pan
+ *                                             button that glided from the picture drawn last: that
+ *                                             picture's pose, the steered trajectory's then, and
+ *                                             its start, frame time, pan and keys held
  * Buffered; flushed with each report (camera_motion_take). Release builds leave it out. */
 #ifndef MOONO_NO_TEST_HOOKS
 static FILE *camera_trace_file;
@@ -231,6 +251,55 @@ static inline void camera_motion_interval(CameraMotionAccumulator *a, double int
     a->histogram[bucket]++;
     a->refreshes += refreshes;
     a->missed += refreshes - 1;
+}
+
+/* The display's refresh period, measured from its statistics' refresh times (DXGI's
+ * SyncQPCTime): a mode's rate is a whole number (59 for a 59.94 Hz display), and pictures paced
+ * by it miss a refresh about once a second. The times fall on the display's refreshes (within a
+ * fraction of a millisecond), but its refresh count (SyncRefreshCount) is not to be trusted: in a
+ * full-screen window it fell a refresh behind at each idle stretch, nearly 500 in a 40 s run,
+ * and the period it gave drifted to 57 Hz, a missed refresh in every 30 to 40. The refreshes
+ * between two times are counted from the times instead, by the period known so far; a gap too
+ * long to count that way (or a time off the refreshes) starts the count again from there,
+ * keeping the period. Taken over at least CAMERA_CLOCK_SPAN refreshes, and only within
+ * CAMERA_CLOCK_SHARE of the mode's (else the mode changed: start again). */
+#define CAMERA_CLOCK_SPAN 120
+#define CAMERA_CLOCK_SHARE 0.03
+/* Refreshes between two times counted by the mode's period at most: its error is up to
+ * CAMERA_CLOCK_SHARE a refresh, a third of one over 12 of them. */
+#define CAMERA_CLOCK_COUNT 12
+typedef struct { double first, last, refreshes, period; } CameraRefreshClock;
+
+static inline void camera_clock_restart(CameraRefreshClock *c, double time)
+{
+    c->first = c->last = time;
+    c->refreshes = 0;
+}
+
+static inline void camera_clock_sync(CameraRefreshClock *c, double time, double nominal)
+{
+    if (!(time > 0)) return;
+    if (!(c->last > 0) || time < c->last) { camera_clock_restart(c, time); return; }
+    if (c->period > 0 && fabs(c->period / nominal - 1) > CAMERA_CLOCK_SHARE) c->period = 0;
+    double known = c->period > 0 ? c->period : nominal, gap = time - c->last;
+    double refreshes = floor(gap / known + .5);
+    if (refreshes < 1) return;
+    /* Measured over n refreshes, the period is off by well under a millisecond over n: a
+     * tenth of them as one gap counts as surely. */
+    double most = c->period > 0 && c->refreshes / 10 > CAMERA_CLOCK_COUNT ? c->refreshes / 10 : CAMERA_CLOCK_COUNT;
+    if (refreshes > most || fabs(gap - refreshes * known) > .25 * known) { camera_clock_restart(c, time); return; }
+    c->refreshes += refreshes;
+    c->last = time;
+    if (c->refreshes < CAMERA_CLOCK_SPAN) return;
+    double period = (c->last - c->first) / c->refreshes;
+    if (fabs(period / nominal - 1) <= CAMERA_CLOCK_SHARE) c->period = period;
+    else { camera_clock_restart(c, time); c->period = 0; }
+}
+
+/* The period to pace and count by: the measured one when it fits the mode's, else the mode's. */
+static inline double camera_clock_period(const CameraRefreshClock *c, double nominal)
+{
+    return c->period > 0 && fabs(c->period / nominal - 1) <= CAMERA_CLOCK_SHARE ? c->period : nominal;
 }
 
 /* Refreshes a CPU interval spans: at least one. */
@@ -353,12 +422,31 @@ static inline void camera_motion_displayed(CameraMotionTracker *t, long long pic
     }
 }
 
-/* A game frame handed over: the view's jump in screen pixels, counted while moving. */
-static inline void camera_motion_snap_traced(CameraMotionTracker *t, double pixels, int moving, double traced, int glided)
+/* The trace's Q line: the present count of the picture just traced (camera_motion_path). */
+static inline void camera_motion_trace_present(unsigned id)
+{
+    (void)id;
+    CAMERA_TRACE(0, "Q %u\n", id);
+}
+
+/* The trace's R line: the display's latest statistics, `time` on the display thread's clock. */
+static inline void camera_motion_trace_refresh(unsigned present, unsigned refresh, unsigned sync, double time)
+{
+    (void)present;
+    (void)refresh;
+    (void)sync;
+    (void)time;
+    CAMERA_TRACE(0, "R %u %u %u %.6f\n", present, refresh, sync, time);
+}
+
+/* A game frame handed over: the view's jump in screen pixels, counted while moving. `flight`: the
+ * frame's path is a flight the game started (the trace's reader leaves those out). */
+static inline void camera_motion_snap_traced(CameraMotionTracker *t, double pixels, int moving, double traced, int glided, int flight)
 {
     (void)traced;
     (void)glided;
-    if (moving || t->inBurst) CAMERA_TRACE(0, "H %.6f %.3f %d %d\n", camera_trace_now(), traced, glided, moving);
+    (void)flight;
+    if (moving || t->inBurst) CAMERA_TRACE(0, "H %.6f %.3f %d %d %d\n", camera_trace_now(), traced, glided, moving, flight != 0);
     if (!moving && !t->inBurst) return;
     CameraMotionAccumulator *both[2] = { &t->window, &t->burst };
     for (int i = 0; i < (t->inBurst ? 2 : 1); i++) {
@@ -368,16 +456,16 @@ static inline void camera_motion_snap_traced(CameraMotionTracker *t, double pixe
     }
 }
 
-static inline void camera_motion_snap(CameraMotionTracker *t, double pixels, int moving)
+static inline void camera_motion_snap(CameraMotionTracker *t, double pixels, int moving, int flight)
 {
-    camera_motion_snap_traced(t, pixels, moving, pixels, 0);
+    camera_motion_snap_traced(t, pixels, moving, pixels, 0, flight);
 }
 
 /* A game frame's jump the display eased out (camera_glide_start): `pixels` before it. The snap,
  * what the screen shows of it, is counted as none. */
-static inline void camera_motion_glide(CameraMotionTracker *t, double pixels, int moving)
+static inline void camera_motion_glide(CameraMotionTracker *t, double pixels, int moving, int flight)
 {
-    camera_motion_snap_traced(t, 0, moving, pixels, 1);
+    camera_motion_snap_traced(t, 0, moving, pixels, 1, flight);
     if (!moving && !t->inBurst) return;
     CameraMotionAccumulator *both[2] = { &t->window, &t->burst };
     for (int i = 0; i < (t->inBurst ? 2 : 1); i++) {
@@ -385,6 +473,17 @@ static inline void camera_motion_glide(CameraMotionTracker *t, double pixels, in
         both[i]->glideSum += pixels;
         if (pixels > both[i]->glideMax) both[i]->glideMax = pixels;
     }
+}
+
+/* A game frame's limits (the trajectory's ConstrainToWorld limits and aspect), for the trace's L
+ * line when they changed: the trace's reader tells a stop at the world's edge, which ONI makes
+ * from one frame to the next, from a hitch. */
+static inline void camera_motion_limits(CameraMotionTracker *t, float left, float bottom, float width, float height, float aspect)
+{
+    float l[5] = { left, bottom, width, height, aspect };
+    if (!memcmp(l, t->traceLimits, sizeof l)) return;
+    memcpy(t->traceLimits, l, sizeof l);
+    CAMERA_TRACE(0, "L %.6f %.5f %.5f %.5f %.5f %.6f\n", camera_trace_now(), left, bottom, width, height, aspect);
 }
 
 /* An input event at `time` that moves the view (camera_steer): timed to the next moved picture.

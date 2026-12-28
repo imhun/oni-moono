@@ -30,6 +30,9 @@ it, as on Windows.
 
 The game can:
 
+- read and write the launcher's [Game data folder](LAUNCHER.md#the-game-data-folder) when
+  another than the default is chosen (read from `~/.local/share/oni-moono/data-folder.json`,
+  which the game can't write; refused when it is a link, its links followed as the game folder's);
 - read and write its own folder, `~/.config/unity3d/Klei/Oxygen Not Included` (saves, mods,
   settings, Player.log), and its own cache and temporary folders
   (`~/.local/share/oni-moono/sandbox-game`, as `XDG_CACHE_HOME` and `TMPDIR`);
@@ -106,12 +109,14 @@ Stated plainly, so it can be weighed:
 - **The system's files are readable**: `/usr`, `/etc`, `/opt`, `/sys` and `/proc` (other
   processes' command lines, the system's hardware), as for any program. Nothing of the user's
   home folder but the few files above.
-- **The environment.** The game inherits the launcher's environment variables (but the session
-  bus's, ssh-agent's and the keyring's addresses, which it can't use anyway). A secret kept in an
-  environment variable is the game's to read.
-- **Allowed hosts**, as on Windows; at Relaxed the whole internet, and datagrams (UDP) the game
-  sends with `sendmsg` to an address are not checked: only connects and `sendto` with no
-  address are.
+- **The environment, in part.** The game gets an allowlist of the launcher's environment
+  variables (see [The launcher](#the-launcher)): a secret kept in one whose name is on it (`ONI_*`,
+  `STEAM_*`, `XDG_*`, ...) is the game's to read. The rest, the session bus's, ssh-agent's and the
+  keyring's addresses among them, stays out.
+- **Allowed hosts**, as on Windows; at Relaxed the whole internet. At Relaxed, datagrams (UDP)
+  the game sends to an address (`sendto`, `sendmsg`) are not checked, so a mod can reach the
+  local network over UDP; connects are checked. Checking every send would slow each display
+  flush, so this stays an accepted gap.
 
 ## What doesn't work in it
 
@@ -143,7 +148,7 @@ session to confirm.
 | Text scaling, X resources | as outside | the X server's `Xft.dpi` and XSETTINGS come over the display's socket; `~/.Xresources` and `~/.Xdefaults` are read only |
 | Dark mode, GTK and Qt themes, fonts | not used by the game | the game draws its own UI with its own fonts; no fontconfig, no GTK or Qt is loaded (traced). Moono's dialogs (zenity, kdialog) run outside the sandbox with the desktop's theme |
 | Cursor theme and size | as outside | `~/.icons`, `~/.local/share/icons`, `XCURSOR_PATH` and `/usr/share/icons` read only; `XCURSOR_THEME`/`XCURSOR_SIZE` pass through |
-| Input methods (IBus, Fcitx) | through XIM: works | GLFW takes text through the X server's XIM, which IBus's and Fcitx's XIM front ends answer over the display; `XMODIFIERS` passes through. Their D-Bus front ends (`GTK_IM_MODULE`) aren't used by the game, and the session bus isn't shared. The candidate window is the input method's own, outside. Not measured: no input method on the test machine |
+| Input methods (IBus, Fcitx) | through XIM: works | GLFW takes text through the X server's XIM, which IBus's and Fcitx's XIM front ends answer over the display; `XMODIFIERS` passes through. Their D-Bus front ends (`GTK_IM_MODULE`) aren't used by the game, and the session bus isn't shared. The candidate window is the input method's own, outside. Measured with Fcitx 5 and Pinyin on Xvfb, outside the sandbox; the text needs a UTF-8 locale, which Moono picks when the user's isn't installed (`LinuxLocale`, #220) |
 | GPU choice, driver settings | as outside | `DRI_PRIME`, `__NV_PRIME_RENDER_OFFLOAD`, `MESA_VK_DEVICE_SELECT` pass through; `/etc/drirc`, `~/.drirc`, NVIDIA's `~/.nv/nvidia-application-profiles-rc` read only; the shader caches go to the game's own cache folder |
 | Vulkan layers | load | `/usr/share/vulkan`, `/etc/vulkan`, `~/.config/vulkan`, `~/.local/share/vulkan` read only (measured: Mesa's device-select layer) |
 | MangoHud | draws; no logging or `exec` | its layer and `~/.config/MangoHud` (or `MANGOHUD_CONFIGFILE`) read only; its log folder isn't writable, its media info (D-Bus) and `exec` items are refused |
@@ -181,7 +186,7 @@ game's process. `--sandbox-revoke` says so and does nothing.
 ### The launcher
 
 `OniMoono` started with the sandbox on is the launcher (`Sandbox/SandboxLinux.cs`), outside the
-sandbox. It decides the level as on Windows (its questions are desktop dialogs: zenity or
+sandbox. It decides the level as on Windows (its messages are desktop dialogs: zenity or
 kdialog), checks this system can run the sandbox (OniMoono's `moono_sandbox_support`: Landlock's
 ABI, Yama, seccomp's user notifications), takes a lock beside the policy (one game in the
 sandbox at a time), serves its broker on a Unix socket in a folder of its own
@@ -196,8 +201,9 @@ again, with the hand-over (`ONI_MOONO_SANDBOX`) and the rules (`ONI_MOONO_SANDBO
 - otherwise only an allowlist of the launcher's environment (`SandboxEnvironment.ForLinux`): the
   session's, locale's, display's, sound server's, input method's, the C library's
   (`LD_LIBRARY_PATH`, `LD_PRELOAD`), Steam's and pressure-vessel's, the graphics drivers' and
-  layers', and Moono's and the runtime's. A token or key in the player's shell stays out, and so
-  do `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK` and the keyring's address.
+  layers', where the system's certificates are (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `NIX_SSL_CERT_FILE`), and Moono's and the runtime's. A token or key in the player's shell
+  stays out, and so do `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK` and the keyring's address.
 
 The game's folder is refused when it is a link. A link inside it that points out of it (a
 colony's `auto_save` moved to another drive) is followed: at each start the launcher walks the
@@ -208,10 +214,9 @@ while the game runs is followed from the next start. The game in the sandbox sta
 so it can't show a desktop dialog of its own: a file or folder refused in the game's folder goes
 to the launcher, which tells the player once a run (`SandboxDenied`), naming a link not followed
 yet and where it points, else with the usual "couldn't write" message. macOS does the same.
-The question after a failed setup (zenity or kdialog) shows the
-English text beside the translation, and lists what changed in the mods folder since the last
-sandboxed start (see [Mods written in the sandbox](SANDBOX.md#mods-written-in-the-sandbox)): the
-launcher records the folder's programs and enabled mods at each sandboxed start and end, in
+The message after a failed setup (zenity or kdialog) shows the
+English text beside the translation. For the launcher's question before a looser level (see
+[Mods written in the sandbox](SANDBOX.md#mods-written-in-the-sandbox)), the launcher records the folder's programs and enabled mods at each sandboxed start and end, in
 `mods-manifest.json` beside the policy, as on Windows.
 
 It waits for the game, starts it again when it asked to restart, ends it 30 s after it said it
@@ -567,6 +572,7 @@ Measured on Linux 6.18 (Landlock ABI 7, Yama 1):
 | A Docker container (its default seccomp profile; the Steam Runtime's sniper image) | the rules apply, but the profile refuses `pidfd_getfd`, so the watcher can't answer connects: the launcher's check says so and the sandbox doesn't start there |
 | pressure-vessel (the Steam client's own `steamrt3c` runtime, its `run` script) | the game ran sandboxed there: the menu, the fixture save, 2,400 frames, the escape probe all denied but the allowed hosts and the display. Two things were needed and are in the plan: the targets of `/etc`'s links (`ld.so.cache` lives in `/var/pressure-vessel`) and the `LD_LIBRARY_PATH` folders. That runtime is the client's and lacks the C++ library .NET needs; the test lent it the host's. The games' runtime (sniper) was not installed |
 | Native Steam (Valve's installer, signed in; Xvfb), started from Steam with the launch option `"…/OniMoono" --sandbox standard -- %command%` | works at Standard and Strict (2026-12-04): the broker's `SteamAPI_Init` (28 interfaces), the game's Steam start and account, its Klei login through Steam's ticket, the menu and a save, `RequestCurrentStats` (a `SetAchievement` of a name not the game's refused by the check), Steam Input's `Init` (no controller), the Workshop's 36 subscriptions read, one item subscribed through the broker, installed by Steam and unsubscribed again, and its file downloaded by Steam and moved into the game's folder by the broker (564 KB, read back). Steam's files (`loginusers.vdf`, `config.vdf`, `registry.vdf`, `steam.token`, `userdata`), its `/dev/shm` IPC, `steam.pipe`, its Unix sockets and local ports refused; the escape probe denied all but the display and the allowed hosts. Steam's command runs the game in its runtime (sniper's entry point); Moono, before it in the launch option, starts the game itself on the host. Descriptors: see [What the red-team review found](#what-the-red-team-review-found) |
+| NixOS 26.11 in a virtual machine (`steam-run`, the environment its Steam runs in; `nsncd`; software drawing with OpenGL) | the menu, 600 frames, at Relaxed and Standard with v2026.12.25.01: no crash. Relaxed had no HTTPS: `/etc/ssl/certs` links to `/.host-etc`, which the plan now shares (#235) |
 | Flatpak Steam | not measured: no Flatpak on the test machine |
 
 What should hold for the games' runtime, by design: pressure-vessel adds no seccomp filter of its
@@ -618,8 +624,10 @@ among them. A release's player doesn't, so a check by hand needs a test build of
   probe (`TestSteamProbe`) checks the Steam escapes: Valve's libraries not in the game, a Workshop
   download to the Desktop refused through the export and through the interface's function
   table, an export the table doesn't list refused and told, `CLIENTENGINE_*` and `IClient*`
-  lookups null, the ring's pages refused write access (`mprotect`), and Valve's own library,
-  loaded by the game from its folder, not starting.
+  lookups null, the ring's pages refused write access (`mprotect`), Valve's own library,
+  loaded by the game from its folder, not starting, a stranger's lobby not joined (the
+  broker's `LobbyEnter_t`, not allowed, reaching the game's `CallResult` as Steam's would) and a
+  message to a stranger not sent, each told.
 - `scripts/sandbox-check-linux.sh local`: local saves (`save_files`) at Standard with cloud saves
   off, through the game's own code (`tools/LocalSavesTestMod`, default game tweaks): a colony
   resumed from `save_files` and saved, then loaded again and saved. Each save whole
@@ -629,14 +637,27 @@ among them. A release's player doesn't, so a check by hand needs a test build of
   logs it); a colony's `auto_save` a link to a folder elsewhere: followed, the colony resumed and
   autosaved there; a folder the player can't read: refused, and told by the launcher, with no
   dialog program started in the game.
-- With a real, signed-in Steam (by hand): the game's launch option set to
-  `ONI_TEST_SANDBOX_PROBE=1 ONI_TEST_SANDBOX_STEAM=1 "…/OniMoono" --sandbox standard -- %command%`
-  (and `ONI_TEST_SANDBOX_STEAM_SUBSCRIBE=ID`, an item not subscribed, to subscribe to it and
-  unsubscribe again), started from Steam: the probe then also tries Steam as the game calls it
-  (`TestSteamSignedIn`: the account, achievements, the Workshop, a download moved into place,
-  Steam Input) and what of Steam's it must not reach (its files, `/dev/shm`, `steam.pipe`, the
-  sockets listed in the game folder's `moono-probe-steam-sockets.txt`), and lists the game's
-  descriptors. Keep the save to load out of `save_files` when the account's Steam Cloud folder
-  holds the same colony (the same colony ID: a fixture loaded before): the load screen then moves
-  the local saves into Steam Cloud's folder (the game's own overlap check: SANDBOX.md, "Local
-  saves and Steam Cloud saves"), which Steam uploads when the game ends.
+- `scripts/sandbox-steam-linux.sh` (through runq, kind linux-player): the game at Standard with
+  the signed-in Linux test Steam (`HOME=~/steam-linux-test`, its Xvfb on :97), which holds a real
+  account, in a fresh temp run home; the probe also tries Steam as the game calls it
+  (`TestSteamSignedIn`: the account, achievements, the Workshop, Steam Input, a private lobby)
+  and what of Steam's it must not reach (its files, `/dev/shm`, `steam.pipe`), and lists the
+  game's descriptors. The account must not change:
+  - It doesn't start while the account plays ONI elsewhere (the Steam Web API's
+    GetPlayerSummaries, the Windows Steam's `gameprocess_log.txt`), or when the run home isn't a
+    new temp folder outside the test client's folders (never its Klei folder or
+    `cloud_save_files`).
+  - No mod loads: the run home's `mods.json` lists none, and the Workshop is refused, so Steam's
+    subscriptions never reach the game. The log shows 0 enabled mods and none installed or
+    loaded.
+  - The broker refuses the calls on the test's list (`ONI_TEST_SANDBOX_STEAM_REFUSE`, a file
+    beside the run home, out of the game's reach) before its table and checks: ISteamUGC,
+    ISteamRemoteStorage, stat and achievement writes, screenshots, the inventory, the persona
+    name, DLC installs and content marked corrupt.
+  - After the run, `scripts/steam-account-guard.py` reads Steam's `workshop_log.txt` and
+    `cloud_log.txt`: the same subscription count, no Workshop or Steam Cloud upload or delete for
+    457140, and no file of the test client's Klei folder added, changed or removed. Any of them
+    fails the check.
+
+  Subscribing to an item through the broker (`ONI_TEST_SANDBOX_STEAM_SUBSCRIBE=ID`) and a
+  Workshop download moved into place are not part of it: they need a test account.

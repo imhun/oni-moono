@@ -22,19 +22,36 @@ namespace OniMoono.TestHooks
             // "probe" opens the launcher's own probe window, for Steam's overlay; F12 timed on its
             // way to the game; the overlay opened by the launcher after N s.
             SandboxPresent.TestSetting = env("ONI_TEST_SANDBOX_PRESENT");
+            // The camera trace of the pictures the launcher presents with the smooth camera off.
+            SandboxPresent.TracePath = TestCameraTrace.Path;
             OniMoono.Desktop.Gl.LauncherWindow.Probe = env("ONI_TEST_SANDBOX_PRESENT_PROBE") == "1";
             if (int.TryParse(env("ONI_TEST_SANDBOX_PRESENT_ACTIVATE"), out int activate)) OniMoono.Desktop.Gl.LauncherProbeWindow.ActivateAfter = activate;
             TestHookSeam.Option = HookOptions.Read;
             TestHookSeam.Usage = HookOptions.Usage;
             TestHookSeam.Started = inSandbox =>
             {
+                // The window's input taken late (TestCameraLoad), in the sandbox's launcher.
+                if (!inSandbox) TestCameraLoad.InstallLauncher(OniMoono.Host.Launch.LaunchStep.Log.Add);
                 if (OperatingSystem.IsWindows()) TestSandboxAudit.Load(inSandbox);
+                // ONI_TEST_SANDBOX_STEAM_REFUSE=FILE: the Steam calls the broker refuses for the
+                // real-Steam check (TestSteamRefuse), read in the launcher before the game starts.
+                if (!inSandbox) OniMoono.Host.Sandbox.Steam.TestSteamRefuse.Install(env("ONI_TEST_SANDBOX_STEAM_REFUSE"));
                 // ONI_TEST_SANDBOX_TUNNEL=stdio: the launcher's standard streams carry the e2e
                 // tunnel to the sandboxed game's OniMcp and E2eDriver (TestTunnel).
                 if (!inSandbox && TestTunnel.Asked && !OperatingSystem.IsMacOS()) TestTunnel.TakeStdio();
             };
             TestHookSeam.RestartArgumentsSet = TestAppRestart.Take;
             TestHookSeam.SandboxRunHomeLeftOut = () => env("ONI_TEST_SANDBOX_NO_RUN_HOME") == "1";
+            // ONI_TEST_SANDBOX_DROP_CAPS=NAME,...: capabilities the Windows sandbox's game goes
+            // without (lpacMedia: its sound device can't open, #219).
+            if (env("ONI_TEST_SANDBOX_DROP_CAPS") is { Length: > 0 } drop)
+            {
+                var names = drop.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                TestHookSeam.SandboxCapabilities = caps => caps.Where(c => !names.Contains(c)).ToArray();
+            }
+            // ONI_TEST_SOUND_NOTICES_REFUSED=1: Windows' device-change notices taken as refused
+            // for FMOD, with the sound device itself given (#227).
+            TestHookSeam.SoundNoticesRefused = env("ONI_TEST_SOUND_NOTICES_REFUSED") == "1";
             // ONI_TEST_SANDBOX_OPENED=FILE: the pages and folders the sandbox's launcher checked and
             // didn't show, a line each (e2e's opened-urls.txt, as its stand-in xdg-open writes it).
             if (env("ONI_TEST_SANDBOX_OPENED") is { Length: > 0 } opened)
@@ -48,6 +65,7 @@ namespace OniMoono.TestHooks
                 var list = new System.Collections.Generic.List<(string, string)>();
                 if (TestAppRestart.At >= 0) list.Add(("ONI_TEST_APP_RESTART", TestAppRestart.Value));
                 if (TestCameraTrace.Path != null) list.Add(("ONI_TEST_CAMERA_TRACE", TestCameraTrace.Path));
+                list.AddRange(TestCameraLoad.GameEnvironment());
                 return list;
             };
             TestHookSeam.CrashesInstalled = options =>
@@ -60,6 +78,7 @@ namespace OniMoono.TestHooks
             {
                 if (OperatingSystem.IsMacOS()) TestPrefsProbeMac.Start(EngineLog.Engine);
                 if (options.AudioWav != null) AudioCapture.Install(options.AudioWav);
+                TestCameraLoad.InstallGame(EngineLog.Engine);
                 GitHubInstall(options, EngineLog.Engine);
                 if (options.TestNativeCrash != null && options.TestNativeCrashFrame >= 0)
                 {
@@ -73,11 +92,14 @@ namespace OniMoono.TestHooks
             TestHookSeam.LauncherStarting = options => GitHubInstall(options, OniMoono.Host.Launch.LaunchStep.Log.Add);
             TestGitHubUpdate.Take();
             TestCameraInput.Install();
+            TestCameraPointer.Install();
+            OniMoono.Engine.Rendering.AsyncCamera.TracePaths = TestCameraTrace.Path != null;
             TestHookSeam.FrameEnded = frame =>
             {
                 TestHang.Frame(frame);
                 TestCameraInput.Frame(frame);
                 TestCameraTrace.Frame();
+                TestCameraLoad.Frame(frame);
                 TestAppRestart.Frame(frame);
                 TestGitHubUpdate.Frame(frame);
             };

@@ -1,7 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
-using Brutal.GlfwApi;
-using Brutal.GlfwApi.X11;
+using static OniMoono.Desktop.Glfw;
 using UnityEngine;
 using OniMoono.Desktop.D3d11;
 
@@ -64,8 +63,27 @@ namespace OniMoono.Desktop
     /// original reports the keypad's navigation keys (KP_1 is End), ours the keypad's positions.
     /// Key labels (the controls screen, tooltips) are the game's names for the bound KeyCode
     /// (GameUtil.GetKeycodeLocalized), the same in both players.
-    internal static class KeyboardLayout
+    internal static unsafe class KeyboardLayout
     {
+        /// What each key held was reported as when it went down: it goes up as the same, even
+        /// when the layout changed in between.
+        internal sealed class Held
+        {
+            readonly System.Collections.Generic.Dictionary<int, KeyCode> pressed = new();
+
+            /// The KeyCode a key event reports. `known`: what the launcher read from its window's
+            /// layout (the sandboxed game has no window of its own to read one from).
+            public KeyCode Of(GlfwKey key, int scancode, GlfwAction action, KeyCode? known = null)
+            {
+                // Keys GLFW doesn't know differ by their scancodes alone.
+                int id = key == GlfwKey.Unknown ? -1 - scancode : (int)key;
+                if (action == GlfwAction.Release && pressed.Remove(id, out var down)) return down;
+                var code = known ?? KeyboardLayout.Of(key, scancode);
+                if (action == GlfwAction.Press) pressed[id] = code;
+                return code;
+            }
+        }
+
         /// The KeyCode of a printable key whose layout puts `level1` there unshifted and
         /// `level2` with Shift (characters, or -1 for none or a dead key).
         public static KeyCode FromCharacters(int level1, int level2)
@@ -121,7 +139,7 @@ namespace OniMoono.Desktop
             try
             {
                 if (OperatingSystem.IsWindows()) return Windows(scancode);
-                if (OperatingSystem.IsLinux()) return Glfw.GetPlatform() == Brutal.GlfwApi.GlfwPlatform.X11 ? X11(scancode) : Named(key, scancode);
+                if (OperatingSystem.IsLinux()) return glfwGetPlatform() == GLFW_PLATFORM_X11 ? X11(scancode) : Named(key, scancode);
                 // The ASCII-capable layout's character (UCKeyTranslate): with an input method
                 // selected, the layout it types its letters with, as Unity's Mac player reads keys
                 // (Korean 2-Set's G key is G, docs/research/macos-metal.md §25). GLFW's own key
@@ -140,6 +158,38 @@ namespace OniMoono.Desktop
         /// libX11 itself), so it is not known to happen.
         static bool unavailable;
 
+        /// The KeyCode `key` reports as it goes down now: the layout's for a printable key (unless
+        /// the build asks for positions), else the position's.
+        public static KeyCode Of(GlfwKey key, int scancode) => Of(key, scancode, OniMoono.Engine.Assets.ProjectSettings.UsePhysicalKeys);
+
+        /// The same with the build's setting given: the launcher, which has no build's settings
+        /// loaded, sends the layout's and the game takes the position's when it asks for those.
+        public static KeyCode Of(GlfwKey key, int scancode, bool positions)
+        {
+            if (OperatingSystem.IsMacOS() && KeyMap.MacFunctionKey(scancode) is var function and not KeyCode.None) return function;
+            if (!IsPrintable(key) || positions) return KeyMap.ToUnity(key);
+            long read = OniMoono.Engine.PlayerLoop.FrameStats ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            var code = Current(key, scancode) ?? KeyMap.ToUnity(key);
+            if (OniMoono.Engine.PlayerLoop.FrameStats)
+            {
+                OniMoono.Engine.EarlyFrameParts.Layouts++;
+                OniMoono.Engine.EarlyFrameParts.LayoutTicks += System.Diagnostics.Stopwatch.GetTimestamp() - read;
+            }
+            return code;
+        }
+
+        /// The layout active now, as a number that changes with it (Windows: the calling thread's,
+        /// so the window's thread asks; X11: the group); 0 where it can't be told.
+        public static nint Active()
+        {
+            if (unavailable) return 0;
+            if (OperatingSystem.IsWindows()) return GetKeyboardLayout(0);
+            if (!OperatingSystem.IsLinux() || glfwGetPlatform() != GLFW_PLATFORM_X11) return 0;
+            var display = glfwGetX11Display();
+            Span<byte> state = stackalloc byte[64];
+            return display != 0 && XkbGetState(display, XkbUseCoreKbd, ref MemoryMarshal.GetReference(state)) == 0 ? state[0] : 0;
+        }
+
         // ---- X11: the keysyms on the key's first two levels in the active group.
 
         const uint XkbUseCoreKbd = 0x0100;
@@ -147,7 +197,7 @@ namespace OniMoono.Desktop
         static KeyCode? X11(int scancode)
         {
             if (scancode is < 8 or > 255) return null;
-            var display = X11Extensions.GetX11Display();
+            var display = glfwGetX11Display();
             if (display == 0) return null; // a guard: GLFW's X11 backend always has a display
             // XkbStateRec starts with the effective group (one byte); the rest is not read.
             Span<byte> state = stackalloc byte[64];

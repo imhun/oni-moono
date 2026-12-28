@@ -38,16 +38,26 @@ namespace OniMoono.Engine
         /// The log file this session writes (null before Open).
         public static string FilePath { get; private set; }
 
+        /// The last session's log as Open kept it (Player-prev.log), or null when it kept none.
+        public static string PreviousFilePath { get; private set; }
+
         public static void Open(string path, bool keepPrevious = false, LogScrubber scrubber = null)
         {
             FilePath = path;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // Refused in the sandbox for a folder that is there but not shared, though a file in it
+            // is (`--log`, #234): opening the file decides.
+            try { Directory.CreateDirectory(Path.GetDirectoryName(path)!); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (keepPrevious && File.Exists(path))
             {
                 var previous = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-prev" + Path.GetExtension(path));
                 // Another running player may hold it open; the session's log is then written
                 // over it, as before.
-                try { File.Move(path, previous, overwrite: true); }
+                try
+                {
+                    File.Move(path, previous, overwrite: true);
+                    PreviousFilePath = previous;
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
             var held = EnterConsole();
@@ -58,6 +68,7 @@ namespace OniMoono.Engine
                     EngineLog.scrubber = scrubber;
                     pending.Clear();
                     file = new CappedLogFile(path);
+                    fold = Environment.GetEnvironmentVariable("ONI_LOG_FULL") == "1" ? null : new LogFold();
                     console ??= Console.Out;
                     Console.SetOut(new LogWriter(console));
                 }
@@ -73,6 +84,8 @@ namespace OniMoono.Engine
                 lock (fileLock)
                 {
                     if (console != null) WritePending();
+                    if (console != null) EndRun();
+                    fold = null;
                     if (console != null) Console.SetOut(console);
                     console = null;
                     file?.Dispose();
@@ -108,9 +121,71 @@ namespace OniMoono.Engine
 
         static string Scrub(string text) => scrubber == null ? text : scrubber.Scrub(text);
 
+        /// Folds runs of the same message (LogFold; null with ONI_LOG_FULL=1). Its quiet check
+        /// runs on a timer, armed when a run starts.
+        static LogFold fold;
+        static Timer quietTimer;
+
+        /// Under fileLock: a whole message (a line, or a message with its trace) to the original
+        /// console and the file, unless it repeats the last one (LogFold).
+        static void Line(string text)
+        {
+            if (fold != null)
+            {
+                if (fold.Add(text, Stopwatch.GetTimestamp(), out var summary))
+                {
+                    if (fold.Pending == 1) ArmQuiet((long)(LogFold.QuietSeconds * Stopwatch.Frequency));
+                    return;
+                }
+                if (summary != null)
+                {
+                    console.WriteLine(summary);
+                    file?.WriteLine(summary);
+                }
+            }
+            console.WriteLine(text);
+            file?.WriteLine(text);
+        }
+
+        /// Under fileLock: other output comes, so a run of the same message ends with its count.
+        static void EndRun()
+        {
+            if (fold?.Break() is not { } summary) return;
+            console.WriteLine(summary);
+            file?.WriteLine(summary);
+        }
+
+        static void ArmQuiet(long ticks)
+        {
+            quietTimer ??= new Timer(_ => Quiet());
+            quietTimer.Change(Math.Max(1, (long)Math.Ceiling(ticks * 1000.0 / Stopwatch.Frequency)), Timeout.Infinite);
+        }
+
+        /// The quiet check: a run without a repeat for LogFold.QuietSeconds (or going on for
+        /// LongestSeconds) gets its count written; else the check comes again when it may be due.
+        static void Quiet()
+        {
+            var held = EnterConsole();
+            try
+            {
+                lock (fileLock)
+                {
+                    if (fold == null || console == null) return;
+                    if (fold.Due(Stopwatch.GetTimestamp(), out long wait) is { } summary)
+                    {
+                        console.WriteLine(summary);
+                        file?.WriteLine(summary);
+                    }
+                    else if (wait > 0) ArmQuiet(wait);
+                }
+            }
+            finally { Monitor.Exit(held); }
+        }
+
         /// Under fileLock: text to the original console and the file, as given.
         static void Out(string text)
         {
+            EndRun();
             console.Write(text);
             file?.Write(text);
         }
@@ -159,6 +234,7 @@ namespace OniMoono.Engine
                         if (value == '\n' || pending.Length >= PendingMost) WritePendingLines();
                         return;
                     }
+                    EndRun();
                     console.Write(value);
                     file?.Write(value);
                 }
@@ -175,6 +251,7 @@ namespace OniMoono.Engine
                         if (value.Contains('\n') || pending.Length >= PendingMost) WritePendingLines();
                         return;
                     }
+                    EndRun();
                     console.Write(value);
                     file?.Write(value);
                 }
@@ -195,8 +272,7 @@ namespace OniMoono.Engine
                         scrubbed = Scrub(pending.ToString());
                         pending.Clear();
                     }
-                    console.WriteLine(scrubbed);
-                    file?.WriteLine(scrubbed);
+                    Line(scrubbed);
                 }
             }
 
@@ -226,8 +302,7 @@ namespace OniMoono.Engine
                     if (file != null && console != null)
                     {
                         WritePending();
-                        console.WriteLine(text);
-                        file.WriteLine(text);
+                        Line(text);
                     }
                     else held.WriteLine(text);
                 }
@@ -287,6 +362,14 @@ namespace OniMoono.Engine
 
         /// This thread is inside the log callbacks.
         [ThreadStatic] static bool inCallback;
+
+        /// The exception whose message the log callbacks on this thread are given, while they run
+        /// (DefaultLogHandler.LogException); null for every other message. The callbacks get its
+        /// text only, as in Unity; Moono's crash blame (OniMoono.GameTweaks.CrashBlame) reads the
+        /// exception itself here, by reflection.
+        [ThreadStatic] internal static Exception callbackException;
+
+        public static Exception CallbackException() => callbackException;
 
         /// The managed stack of the caller in Unity's format ("Type:Method(ArgTypes)" per line), the
         /// engine's frames included, with their source lines. For engine diagnostics.
@@ -394,7 +477,10 @@ namespace OniMoono.Engine.Logging
         {
             if (exception == null) throw new ArgumentNullException(nameof(exception));
             var report = LogTraces.Exception(exception, new StackTrace(1, true));
-            EngineLog.Message(LogType.Exception, report.Condition, report.LogTrace, report.CallbackTrace);
+            var outer = EngineLog.callbackException;
+            EngineLog.callbackException = exception;
+            try { EngineLog.Message(LogType.Exception, report.Condition, report.LogTrace, report.CallbackTrace); }
+            finally { EngineLog.callbackException = outer; }
             foreach (var line in LogTraces.EngineDetails(exception)) EngineLog.Engine(line);
         }
     }

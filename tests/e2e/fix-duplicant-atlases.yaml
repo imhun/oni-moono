@@ -1,0 +1,22 @@
+# The fix-duplicant-atlases game tweak (src/OniMoono.GameTweaks/DuplicantAtlases.cs, on by
+# default; docs/tweaks/fix-duplicant-atlases.md). Ours only (`--player ours`): the original has
+# no such tweak, and gives the Duplicants' material 13 atlases.
+#
+# A Duplicant drawn from more than 13 atlas textures shows solid red boxes on parts of its body,
+# in the original too. With the tweak the renderer draws Klei/BatchedAnimationHuman from its
+# shipped program edited to read 16 atlases and the game gives the Duplicants' material 16
+# (KAnimBatchManager.MaxAtlasesByMaterialType, entry 5 for MaterialType.Human). The colony runs
+# with its Duplicants on screen: the entry must be 16, the device must have edited every program
+# (no `duplicant atlases: 13` line, nor one of a program drawn as shipped) and no batch may drop
+# an atlas.
+# e2e runs ours with `exact`, which leaves the tweak out, so `game_tweaks` turns it on.
+from: early-base
+game_tweaks: [fix-duplicant-atlases]
+# A renderer's failure with the edited program (not its notes, such as Metal's "writes 3 render
+# targets into 1", which it logs for this shader with the tweak off too).
+forbid_log: ['duplicant atlases: 13', 'is drawn as shipped', 'Atlas overflow',
+  "shader 'Klei/BatchedAnimationHuman'.*(left out|not drawn|did not compile|no pipeline|refused|out of memory)"]
+steps:
+  - run: {seconds: 10}
+  - expect_state:
+      "type:KAnimBatchManager::MaxAtlasesByMaterialType[5]": 16

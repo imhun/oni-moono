@@ -101,6 +101,9 @@ typedef struct
     wchar_t hardware[128];           /* the memory's type and speed for the details: "DDR4-3600 (XMP/EXPO or OC)" */
     volatile LONG mods;              /* enabled mods; -1 unknown */
     volatile LONG dialog_off;        /* --crash-dialog off (or a run with --run-home) */
+    /* A failure the game saw itself (moono_crash_failure): CW_FAIL_*, and why, in English. */
+    volatile LONG failure;
+    wchar_t failure_text[1024];
     volatile ULONG64 window;         /* the game's window (HWND), 0 before it opens */
     DWORD main_thread;               /* the game's main thread, for the hang record */
     hang_slot_t hang;                /* what the watcher saw of hangs (moono_crash_hang_slot) */
@@ -119,6 +122,7 @@ typedef struct
     volatile LONG fatal_writing;     /* a thread copies one in */
     DWORD fatal_thread;
     volatile ULONGLONG fatal_tick;   /* 0: none yet; moved after the copy */
+    volatile LONG fatal_low;         /* it is an access in the first 64 KB, in the runtime's own code */
     /* The sandbox (moono_crash_child_watch): the watcher process as a handle in the game, set by
      * the launcher that started both before the game runs; 0 otherwise. */
     volatile ULONG64 watcher_in_game;
@@ -136,6 +140,8 @@ typedef struct
     /* The game ended through ExitProcess (DllMain's detach at the process's end): an exit from
      * inside, which TerminateProcess (taskkill /F, Process.Kill) never makes. */
     volatile LONG exit_process;
+    /* What the main thread and the device thread are in (crash_common.h, Breadcrumbs.cs). */
+    crash_crumbs crumbs;
 } shared_t;
 
 /* The sandbox's launcher's own values for the watcher (moono_crash_child_trust): in the sandbox
@@ -522,19 +528,35 @@ static void note(EXCEPTION_POINTERS *e, LONG how)
     InterlockedExchange(&noting, 0);
 }
 
+/* coreclr.dll's image, [runtime_low, runtime_low + runtime_size), as the player's install found
+ * it (the runtime is up by then): first_of_all's test for a fault in the runtime's own code. */
+static ULONG_PTR runtime_low, runtime_size;
+
 /* Before the runtime's vectored handler: a fault it may turn into the end of the process itself,
  * in managed code where it formats no record of ours ("Fatal error." with an
- * AccessViolationException, oni-moono-crashes#4; "Stack overflow."), kept for the dump's
- * exception. Its record and context are gone by then: the runtime's handler moves the thread on
- * to its own throw. A null reference (an access in the first 64 KB, the runtime's
- * NullReferenceException, which code may catch) and every other exception cost two compares;
- * managed throws never come here. No formatting and no waiting: the watcher takes it only when
- * the runtime's text follows within 10 s. */
+ * AccessViolationException, oni-moono-crashes#4; "Stack overflow."), or in its own code (the GC's
+ * "Internal CLR error. (0x80131506)" on a GC thread), kept for the dump's exception. Its record and
+ * context are gone by then: the runtime's handler moves the thread on to its own throw, or ends the
+ * process from inside the handler, so no handler after it sees the fault. A null reference in
+ * managed code (an access in the first 64 KB, the runtime's NullReferenceException, which code may
+ * catch) and every other exception cost two compares; one in the runtime's code, as its fatal
+ * errors and its helpers' null references are, costs two more and the copy (marked
+ * fatal_low: the watcher trusts it for less time); managed throws never come here. No formatting
+ * and no waiting: the watcher takes it only when the runtime's text follows. */
 static LONG CALLBACK first_of_all(EXCEPTION_POINTERS *e)
 {
     const EXCEPTION_RECORD *r = e->ExceptionRecord;
     DWORD code = r->ExceptionCode;
-    if (code == 0xC0000005) { if (r->NumberParameters < 2 || r->ExceptionInformation[1] < 0x10000) return EXCEPTION_CONTINUE_SEARCH; }
+    LONG low = 0;
+    if (code == 0xC0000005)
+    {
+        if (r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+        if (r->ExceptionInformation[1] < 0x10000)
+        {
+            if ((ULONG_PTR)r->ExceptionAddress - runtime_low >= runtime_size) return EXCEPTION_CONTINUE_SEARCH;
+            low = 1;
+        }
+    }
     else if (code != 0xC00000FD) return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedCompareExchange(&shared->fatal_writing, 1, 0) != 0) return EXCEPTION_CONTINUE_SEARCH;
     shared->fatal_tick = 0;
@@ -542,6 +564,7 @@ static LONG CALLBACK first_of_all(EXCEPTION_POINTERS *e)
     shared->fatal_record.ExceptionRecord = NULL;
     shared->fatal_context = *e->ContextRecord;
     shared->fatal_thread = GetCurrentThreadId();
+    shared->fatal_low = low;
     InterlockedExchange64((volatile LONG64 *)&shared->fatal_tick, (LONG64)GetTickCount64());
     InterlockedExchange(&shared->fatal_writing, 0);
     return EXCEPTION_CONTINUE_SEARCH;
@@ -1129,7 +1152,17 @@ __declspec(dllexport) int moono_crash_install(const wchar_t *log_path, DWORD mai
     CloseHandle(thread);
     /* After the runtime's: its vectored handler runs first, and its filter is called from ours.
      * first_of_all goes before it, for the dump of a fault the runtime ends the process for. */
-    if (shared->dumps) AddVectoredExceptionHandler(1, first_of_all);
+    if (shared->dumps)
+    {
+        MODULEINFO runtime_image;
+        HMODULE runtime = GetModuleHandleW(L"coreclr.dll");
+        if (runtime && K32GetModuleInformation(GetCurrentProcess(), runtime, &runtime_image, sizeof runtime_image))
+        {
+            runtime_low = (ULONG_PTR)runtime_image.lpBaseOfDll;
+            runtime_size = runtime_image.SizeOfImage;
+        }
+        AddVectoredExceptionHandler(1, first_of_all);
+    }
     AddVectoredExceptionHandler(0, first_chance);
     runtime_filter = SetUnhandledExceptionFilter(unhandled);
     keep_ours_first();
@@ -1284,11 +1317,30 @@ __declspec(dllexport) void moono_crash_describe(const wchar_t *key, const wchar_
     else if (wcscmp(key, L"save") == 0) wcsncpy_s(shared->save_path, PATH_MOST, value, _TRUNCATE);
 }
 
+static int dialog_wanted(DWORD code, int hang_dumped, int outside);
+
+/* A failure the player saw itself (NativeCrashes.Failure): it ends the process with its own exit
+ * code next, and the watcher then shows the crash window for it. `kind`: crash_window.h's
+ * CW_FAIL_*; `text`: why, in English. 0 when no window will show: the player tells it otherwise. */
+__declspec(dllexport) int moono_crash_failure(int kind, const wchar_t *text)
+{
+    if (!shared || !shared->installed || !watcher || !text || dialog_wanted(1, 0, 0) < 0) return 0;
+    wcsncpy_s(shared->failure_text, _countof(shared->failure_text), text, _TRUNCATE);
+    InterlockedExchange(&shared->failure, kind);
+    return 1;
+}
+
 /* The hang record (hang_slot_t), for the player's per-frame check (NativeCrashes.Frame); NULL
  * without the watcher. */
 __declspec(dllexport) hang_slot_t *moono_crash_hang_slot(void)
 {
     return shared ? &shared->hang : NULL;
+}
+
+/* The breadcrumbs (crash_crumbs), for the player's Breadcrumbs; NULL without the watcher. */
+__declspec(dllexport) crash_crumbs *moono_crash_crumbs(void)
+{
+    return shared ? &shared->crumbs : NULL;
 }
 
 /* The player's own exit (Player.ProcessExit, AppDomain.ProcessExit), with its exit code. */
@@ -1375,13 +1427,20 @@ static void pump(DWORD ms, int until_episode)
 }
 
 /* `hang`: as Windows ends a hung game once the player chooses "Close the program", once the
- * watcher has seen the hang and written its dump (30 s at most). */
+ * watcher has seen the hang and written its dump (40 s at most). */
 static DWORD WINAPI hang_ender(void *unused)
 {
     (void)unused;
-    for (int i = 0; i < 300 && shared->hang.state != HANG_HUNG; i++) Sleep(100);
+    for (int i = 0; i < 400 && shared->hang.state != HANG_HUNG; i++) Sleep(100);
     TerminateProcess(GetCurrentProcess(), 0xCFFFFFFF);
     return 0;
+}
+
+/* The colony load's progress moves, as Breadcrumbs.LoadProgressed moves it. */
+static void load_tick(void)
+{
+    LONG v = shared->crumbs.load + 1;
+    shared->crumbs.load = v ? v : 1;
 }
 
 /* Faults on purpose, in native code: `access-violation` and `recursion` (a stack overflow) on the
@@ -1396,7 +1455,10 @@ static DWORD WINAPI hang_ender(void *unused)
  * whose thread stops taking its messages until it is ended with 0xCFFFFFFF, `hang-recover` one
  * that stops for 9 s and goes on (returning once the watcher has ended the episode, 25 s at most),
  * `hang-later` that, then answering for 12 s (past HANG_LATE_MS) before an end with 0xCFFFFFFF
- * (#136's: a session's hang dumps, and an end no episode explains).
+ * (#136's: a session's hang dumps, and an end no episode explains); during a colony load (the
+ * breadcrumbs' `load`, as Breadcrumbs.LoadBegin sets it), `hang-load-moving` one that stops for
+ * 9 s while the load's progress moves and goes on (no dump: the load went on), `hang-load` one
+ * whose load stops moving too, ended with 0xCFFFFFFF once the watcher's dump is written.
  * Returns 0 for an unknown name (or a hang case without the watcher). No error dialog either way. */
 __declspec(dllexport) int moono_crash_test(const wchar_t *what)
 {
@@ -1448,6 +1510,25 @@ __declspec(dllexport) int moono_crash_test(const wchar_t *what)
             pump(12000, 0);
             TerminateProcess(GetCurrentProcess(), 0xCFFFFFFF);
         }
+        shared->window = 0;
+        DestroyWindow(window);
+    }
+    else if (wcscmp(what, L"hang-load-moving") == 0 || wcscmp(what, L"hang-load") == 0)
+    {
+        if (!shared) return 0;
+        HWND window = test_window();
+        if (!window) return 0;
+        load_tick();
+        pump(1000, 0);
+        if (what[9] == 0)
+        {
+            load_tick();
+            HANDLE ender = CreateThread(NULL, 0, hang_ender, NULL, 0, NULL);
+            if (ender) CloseHandle(ender);
+            Sleep(INFINITE);
+        }
+        for (int i = 0; i < 90; i++) { Sleep(100); load_tick(); }
+        pump(25000, 1);
         shared->window = 0;
         DestroyWindow(window);
     }
@@ -1618,6 +1699,7 @@ static const GUID iid_enum_memory_regions = { 0x471c35b4, 0x7c2f, 0x4ef0, { 0xa9
 #define DAC_REGIONS_MOST (1 << 20)
 #define DAC_BYTES_MOST (256ull << 20)
 #define CLRDATA_ENUM_MEM_MINI 0
+#define CLRDATA_ENUM_MEM_TRIAGE 2
 
 typedef struct { ULONG64 at; ULONG size; } dac_range;
 static dac_range *dac_found;
@@ -1880,7 +1962,7 @@ static const wchar_t *dac_mode(void)
 
 /* The runtime's regions for a minidump of type `type` into dac_found (merge_regions sorts and
  * merges them), the game suspended; nothing when the game has no runtime yet or its library will not load. */
-static void dac_memory(MINIDUMP_TYPE type)
+static void dac_memory(MINIDUMP_TYPE type, ULONG32 flags)
 {
     dac_count = dac_next = 0;
     dac_bytes = 0;
@@ -1903,7 +1985,7 @@ static void dac_memory(MINIDUMP_TYPE type)
     {
         if (create && SUCCEEDED(create(&iid_enum_memory_regions, &dac_target_object, (void **)&regions)) && regions)
         {
-            regions->v->EnumMemoryRegions(regions, &dac_regions_object, (ULONG32)type, CLRDATA_ENUM_MEM_MINI);
+            regions->v->EnumMemoryRegions(regions, &dac_regions_object, (ULONG32)type, flags);
             regions->v->Release(regions);
         }
     }
@@ -2119,7 +2201,13 @@ static void prune_dumps(const wchar_t *folder, const wchar_t *name, const wchar_
  * the dump's exception; 0 for none. `full`: with the process's
  * memory (--crash-dumps full). `comment`: a comment stream (what the dump is of), or NULL. Under
  * dump_lock. */
-static void dump_file(const wchar_t *prefix, ULONG64 fault_at, DWORD thread, int full, const wchar_t *comment,
+/* The kinds of dump_file's dumps. */
+enum { DUMP_SMALL, DUMP_FULL, DUMP_TRIAGE };
+#ifndef MiniDumpFilterTriage
+#define MiniDumpFilterTriage ((MINIDUMP_TYPE)0x00100000)
+#endif
+
+static void dump_file(const wchar_t *prefix, ULONG64 fault_at, DWORD thread, int kind, const wchar_t *comment,
                       ULONG budget_ms, wchar_t *path, ULONG64 *size_out, double *paused)
 {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -2176,8 +2264,18 @@ static void dump_file(const wchar_t *prefix, ULONG64 fault_at, DWORD thread, int
      * mapped images and files, which the debugger reads from disk) with the modules' data
      * sections (ntdll's heap globals and its record of a heap failure, which !heap needs to
      * decode the heaps), and the layout of all memory (!address). */
+    int full = kind == DUMP_FULL;
     MINIDUMP_TYPE type = MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules
                        | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithHandleData;
+    /* A triage dump (a hang's): createdump's --triage set, as the runtime's own triage dumps
+     * are made: the threads' stacks only as far as walking them needs (MiniDumpFilterMemory),
+     * no memory they point to, the modules' names without their folders, and the runtime's
+     * data for its triage (CLRDATA_ENUM_MEM_TRIAGE: its threads' managed stacks, without the
+     * heap's objects). With the handles and coreclr.dll's statics as a small dump has them. */
+    if (kind == DUMP_TRIAGE)
+        type = MiniDumpFilterTriage | MiniDumpFilterMemory | MiniDumpFilterModulePaths | MiniDumpWithoutOptionalData
+             | MiniDumpWithProcessThreadData | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithHandleData
+             | MiniDumpIgnoreInaccessibleMemory;
     if (full)
         type |= MiniDumpWithPrivateReadWriteMemory | MiniDumpWithDataSegs | MiniDumpWithFullMemoryInfo
                 | MiniDumpIgnoreInaccessibleMemory;
@@ -2192,7 +2290,7 @@ static void dump_file(const wchar_t *prefix, ULONG64 fault_at, DWORD thread, int
     if (!full && wcscmp(dac, L"system"))
     {
         type |= MiniDumpWithoutAuxiliaryState;
-        if (wcscmp(dac, L"off")) dac_memory(type);
+        if (wcscmp(dac, L"off")) dac_memory(type, kind == DUMP_TRIAGE ? CLRDATA_ENUM_MEM_TRIAGE : CLRDATA_ENUM_MEM_MINI);
     }
     /* A full dump has the modules' data sections (MiniDumpWithDataSegs); a small one gets the
      * runtime's. */
@@ -2247,7 +2345,7 @@ static int write_dump(ULONG64 fault_at, DWORD thread)
     if (!dumped && shared->installed && shared->dumps)
     {
         dumped = wrote = 1;
-        dump_file(L"crash", fault_at, thread, shared->dumps == 2, NULL, 0, dump_path, &dump_size, NULL);
+        dump_file(L"crash", fault_at, thread, shared->dumps == 2 ? DUMP_FULL : DUMP_SMALL, NULL, 0, dump_path, &dump_size, NULL);
     }
     LeaveCriticalSection(&dump_lock);
     return wrote;
@@ -2255,13 +2353,16 @@ static int write_dump(ULONG64 fault_at, DWORD thread)
 
 /* The fault the runtime's fatal-error text is about, for its dump: the newer of the one noted
  * after the runtime's vectored handler (a fault in native code) and first_of_all's (one in
- * managed code, or a stack overflow, which the runtime's handler ends the process for), seen in
- * the last 10 s; 0 when neither was. */
+ * managed code, a stack overflow, or one in the runtime's own code, which the runtime's handler
+ * ends the process for), seen in the last 10 s; 0 when neither was. A null reference in the
+ * runtime's code counts for 5 s only: its helpers' (a write barrier's store through a null
+ * object) become NullReferenceExceptions code catches, while a fatal one's text follows at once,
+ * from the faulting thread itself. */
 static ULONG64 runtime_fault(DWORD *thread)
 {
     ULONGLONG now = GetTickCount64(), fatal = shared->fatal_tick;
     int noted = shared->seen != SEEN_NONE && now - shared->seen_tick < 10000;
-    if (fatal && now - fatal < 10000 && (!noted || fatal > shared->seen_tick))
+    if (fatal && now - fatal < (shared->fatal_low ? 5000u : 10000u) && (!noted || fatal > shared->seen_tick))
     {
         *thread = shared->fatal_thread;
         return shared->fatal_pointers_in_game;
@@ -2330,11 +2431,20 @@ static void game_monitor(RECT *monitor)
  * episode ends after two ticks not hung in a row. */
 #define HANG_RULE_MS 5000
 #define HANG_DUMPS_MOST CRASH_HANG_DUMPS_MOST
+/* The hang dumps a session writes. The game stays suspended for each, and on a machine that
+ * had paged the game out (#222) one took 7 to 15 s: every 5 s stall became an 18 s one, and the
+ * player closed the game on the third. Later hangs are logged without a dump. */
+#define HANG_DUMPS_WRITTEN 1
 #define HANG_LATE_MS 10000   /* an end this soon after an episode counts as during it */
+/* During a colony load the dump waits while the load moves (crash_load_waits): the game's own
+ * deserialization of a large save keeps the window from its messages for seconds (a late-game
+ * colony's 17,000 days of reports, 6 s), and a dump then only pauses the load further. */
 
 static struct
 {
     int active, quiet, dumps;
+    int decided;                     /* the episode's dump is written or refused (HANG_HUNG) */
+    int in_load;                     /* a colony load was under way at one of its hung ticks */
     ULONGLONG first, last, ended;    /* ticks: the episode's first and last hung ticks, its end */
     SYSTEMTIME started;              /* local time, HANG_RULE_MS before the first hung tick */
     LONG frame;                      /* the last frame the game started then */
@@ -2347,7 +2457,30 @@ static struct
     HRESULT read_status;             /* the first one's */
     DWORD stack_error;               /* our read of the main thread's stack after it: its error */
     int cut;                         /* it stopped adding memory at its limit (dump_cut) */
+    char crumb[512];                 /* the main thread's breadcrumb at the last hung tick, or "" */
+    ULONG64 small_size;              /* ONI_TEST_HANG_DUMP=both: the small dump's size, */
+    double small_paused;             /* its pause, */
+    int small_cut;                   /* and whether it was cut */
 } hang;
+
+/* The main thread's breadcrumb as the watcher last looked (crumb_look, 4 times a second). */
+static crash_crumb_sample crumb_seen;
+
+static void crumb_look(void)
+{
+    crash_crumb_take(&crumb_seen, &shared->crumbs, shared->hang.frame, GetTickCount64());
+}
+
+/* "the main thread was in Type.Message for at least N ms (phase)" into `to`, or ""; "... when
+ * the game crashed (phase)" when `crashed`: the time would count on while the crashed process is
+ * held, and read as a stall. */
+static void crumb_text(char *to, DWORD most, int crashed)
+{
+    crumb_look();
+    crash_out c = { to, 0, most };
+    to[0] = 0;
+    crash_put_main_crumb(&c, &shared->crumbs, &crumb_seen, crashed ? CRASH_CRUMB_CRASHED : GetTickCount64());
+}
 
 /* The game's window is there, its own, shown, not being debugged, and Windows calls it hung. */
 static int window_hung(void)
@@ -2376,7 +2509,7 @@ static void put_hang_where(out_t *o)
     put_dec(o, shared->main_thread);
     if (hang.frame >= 0) { put(o, ", after frame "); put_dec(o, (ULONG64)hang.frame); }
     else put(o, ", before the first frame");
-    put(o, ")");
+    put(o, hang.in_load ? ") during a colony load" : ")");
 }
 
 /* "; a dump was written N s in: PATH (K KB; the game paused M ms for it)", or why there is none. */
@@ -2407,6 +2540,14 @@ static void put_hang_dump(out_t *o, int with_path)
             put_hex(o, (ULONG)hang.read_status, 8);
             put(o, "), so it holds less of it");
         }
+        if (hang.small_size)
+        {
+            put(o, "; a small dump beside it too: ");
+            put_dec(o, (hang.small_size + 1023) / 1024);
+            put(o, " KB, the game paused ");
+            put_dec(o, (ULONG64)(hang.small_paused + 0.5));
+            put(o, hang.small_cut ? " ms, cut" : " ms");
+        }
         if (hang.cut && !hang.stack_error)
         {
             put(o, "; it stopped adding the runtime's memory after ");
@@ -2424,7 +2565,35 @@ static void put_hang_dump(out_t *o, int with_path)
     }
 }
 
-/* Once a second: a new episode's dump, or its end (the line for the game to log). */
+/* A new episode, its first hung tick at `now`. */
+static void hang_begin(ULONGLONG now)
+{
+    hang.active = 1;
+    hang.decided = 0;
+    hang.in_load = 0;
+    hang.first = now;
+    hang.frame = shared->hang.frame;
+    hang.dump_at = 0;
+    hang.path[0] = 0;
+    hang.size = 0;
+    hang.paused = 0;
+    hang.read_failures = 0;
+    hang.stack_error = 0;
+    hang.cut = 0;
+    hang.no_dump = NULL;
+    SYSTEMTIME local;
+    FILETIME at;
+    GetLocalTime(&local);
+    SystemTimeToFileTime(&local, &at);
+    ULARGE_INTEGER t = { { at.dwLowDateTime, at.dwHighDateTime } };
+    t.QuadPart -= (ULONG64)HANG_RULE_MS * 10000;
+    at.dwLowDateTime = t.LowPart;
+    at.dwHighDateTime = t.HighPart;
+    if (!FileTimeToSystemTime(&at, &hang.started)) hang.started = local;
+}
+
+/* Once a second: a new episode's dump (during a colony load, once the load stops moving), or
+ * its end (the line for the game to log). */
 static void hang_tick(void)
 {
     ULONGLONG now = GetTickCount64();
@@ -2432,48 +2601,61 @@ static void hang_tick(void)
     {
         hang.quiet = 0;
         hang.last = now;
-        if (hang.active) return;
-        hang.active = 1;
-        hang.first = now;
-        hang.frame = shared->hang.frame;
-        hang.dump_at = 0;
-        hang.path[0] = 0;
-        hang.size = 0;
-        hang.paused = 0;
-        hang.read_failures = 0;
-        hang.stack_error = 0;
-        hang.cut = 0;
-        hang.no_dump = NULL;
-        SYSTEMTIME local;
-        FILETIME at;
-        GetLocalTime(&local);
-        SystemTimeToFileTime(&local, &at);
-        ULARGE_INTEGER t = { { at.dwLowDateTime, at.dwHighDateTime } };
-        t.QuadPart -= (ULONG64)HANG_RULE_MS * 10000;
-        at.dwLowDateTime = t.LowPart;
-        at.dwHighDateTime = t.HighPart;
-        if (!FileTimeToSystemTime(&at, &hang.started)) hang.started = local;
+        crumb_text(hang.crumb, sizeof hang.crumb, 0);
+        if (!hang.active) hang_begin(now);
+        if (hang.decided) return;
+        int loading = shared->crumbs.load != 0;
+        if (loading) hang.in_load = 1;
+        if (crash_load_waits(&shared->crumbs, &crumb_seen, now - (hang.first - HANG_RULE_MS), now)) return;
+        hang.decided = 1;
+        ULONGLONG still = now >= crumb_seen.moved_ms ? now - crumb_seen.moved_ms : 0;
         if (!shared->installed || !shared->dumps) hang.no_dump = "--crash-dumps off";
-        else if (hang.dumps >= HANG_DUMPS_MOST) hang.no_dump = "3 already this session";
+        else if (hang.dumps >= HANG_DUMPS_WRITTEN) hang.no_dump = "one already this session";
         else if (dumped) hang.no_dump = "the crash's dump came first";
         else
         {
-            /* Small even with --crash-dumps full: a full one is GBs in a colony, the game
-             * suspended all the while. */
+            /* A triage dump even with --crash-dumps full: a full one is GBs in a colony, the
+             * game suspended all the while. */
             hang.dumps++;
-            wchar_t comment[200];
-            swprintf_s(comment, _countof(comment), L"hang: the window has not answered Windows for %u s; main thread %lu; %ls %ld",
-                       (unsigned)(HANG_RULE_MS / 1000), shared->main_thread, hang.frame >= 0 ? L"after frame" : L"frame", hang.frame);
+            wchar_t comment[800], crumb[512];
+            if (!MultiByteToWideChar(CP_UTF8, 0, hang.crumb, -1, crumb, _countof(crumb))) crumb[0] = 0;
+            if (loading)
+                swprintf_s(comment, _countof(comment),
+                           L"hang: the window has not answered Windows for %u s, during a colony load that made no progress for %u s; main thread %lu; %ls %ld%ls%ls",
+                           (unsigned)((now - (hang.first - HANG_RULE_MS)) / 1000), (unsigned)(still / 1000), shared->main_thread,
+                           hang.frame >= 0 ? L"after frame" : L"frame", hang.frame, crumb[0] ? L"; " : L"", crumb);
+            else
+                swprintf_s(comment, _countof(comment), L"hang: the window has not answered Windows for %u s; main thread %lu; %ls %ld%ls%ls",
+                           (unsigned)((now - (hang.first - HANG_RULE_MS)) / 1000), shared->main_thread, hang.frame >= 0 ? L"after frame" : L"frame",
+                           hang.frame, crumb[0] ? L"; " : L"", crumb);
             EnterCriticalSection(&dump_lock);
-            if (!dumped) dump_file(L"hang", 0, 0, 0, comment, DUMP_HANG_ADD_MS, hang.path, &hang.size, &hang.paused);
+            int kind = DUMP_TRIAGE;
+#ifndef MOONO_NO_TEST_HOOKS
+            /* ONI_TEST_HANG_DUMP (test builds): "small", the small dump in place of the triage
+             * dump (as before); "both", a small one after it too (hangsmall-...), to compare. */
+            wchar_t which[16];
+            if (!GetEnvironmentVariableW(L"ONI_TEST_HANG_DUMP", which, 16)) which[0] = 0;
+            if (!wcscmp(which, L"small")) kind = DUMP_SMALL;
+#endif
+            if (!dumped) dump_file(L"hang", 0, 0, kind, comment, DUMP_HANG_ADD_MS, hang.path, &hang.size, &hang.paused);
+            hang.read_failures = dump_read_failures;
+            hang.read_status = dump_read_status;
+            hang.stack_error = dump_stack_error;
+            hang.cut = dump_cut;
+#ifndef MOONO_NO_TEST_HOOKS
+            hang.small_size = 0;
+            hang.small_paused = 0;
+            if (!dumped && !wcscmp(which, L"both"))
+            {
+                static wchar_t small[PATH_MOST];
+                dump_file(L"hangsmall", 0, 0, DUMP_SMALL, comment, DUMP_HANG_ADD_MS, small, &hang.small_size, &hang.small_paused);
+                hang.small_cut = dump_cut;
+            }
+#endif
             LeaveCriticalSection(&dump_lock);
             if (hang.path[0])
             {
                 hang.dump_at = GetTickCount64();
-                hang.read_failures = dump_read_failures;
-                hang.read_status = dump_read_status;
-                hang.stack_error = dump_stack_error;
-                hang.cut = dump_cut;
                 if (session_hang_count < CRASH_HANG_DUMPS_MOST) wcscpy_s(session_hangs[session_hang_count++], PATH_MOST, hang.path);
             }
             else hang.no_dump = "it could not be written";
@@ -2484,6 +2666,7 @@ static void hang_tick(void)
     {
         hang.active = 0;
         hang.ended = now;
+        if (!hang.decided) hang.no_dump = "the load went on";
         out_t o = { shared->hang.line, 0, sizeof shared->hang.line };
         put(&o, "hang: the window did not answer Windows for ");
         put_dec(&o, (hang.last + 500 - hang.first + HANG_RULE_MS) / 1000);
@@ -2491,7 +2674,8 @@ static void hang_tick(void)
         put_two(&o, hang.started.wHour); put(&o, ":"); put_two(&o, hang.started.wMinute); put(&o, ":"); put_two(&o, hang.started.wSecond);
         if (hang.frame >= 0) { put(&o, ", after frame "); put_dec(&o, (ULONG64)hang.frame); }
         else put(&o, ", before the first frame");
-        put(&o, ")");
+        put(&o, hang.in_load ? ") during a colony load" : ")");
+        if (hang.crumb[0]) { put(&o, "; "); put(&o, hang.crumb); }
         put_hang_dump(&o, 1);
         InterlockedExchange(&shared->hang.state, HANG_RECOVERED);
         InterlockedIncrement(&shared->hang.episodes);
@@ -2520,8 +2704,15 @@ static int hang_record(out_t *o, ULONGLONG end)
         put(o, " s before the end");
     }
     put_hang_where(o);
-    put_hang_dump(o, 0);
+    if (hang.active && !hang.decided) put(o, "; no dump yet (the load was still going)");
+    else put_hang_dump(o, 0);
     put(o, "\r\n");
+    if (hang.crumb[0])
+    {
+        put(o, "[engine] native crash: hang: ");
+        put(o, hang.crumb);
+        put(o, "\r\n");
+    }
     if (!hang.dump_at) return 0;
     if (!dump_path[0])
     {
@@ -2537,6 +2728,28 @@ static int hang_record(out_t *o, ULONGLONG end)
         put(o, " KB)\r\n");
     }
     return 1;
+}
+
+/* The breadcrumbs at the end: "[engine] native crash: breadcrumbs: the main thread was in ...;
+ * the device thread's last operation started: ..."; the main thread's part left to the hang's
+ * own line when `in_hang`. Nothing when neither was recorded. */
+static void crumb_record(out_t *o, int in_hang, int crashed)
+{
+    static char line[1024];
+    crash_out c = { line, 0, sizeof line };
+    char main[512];
+    main[0] = 0;
+    if (!in_hang) crumb_text(main, sizeof main, crashed);
+    if (main[0]) crash_put(&c, main);
+    if (shared->crumbs.device > 0)
+    {
+        if (main[0]) crash_put(&c, "; ");
+        crash_put_device_crumb(&c, &shared->crumbs);
+    }
+    if (!c.length) return;
+    put(o, "[engine] native crash: breadcrumbs: ");
+    put(o, line);
+    put(o, "\r\n");
 }
 
 /* This session's hang dump `i` (session_hangs): its size now, 0 when it is gone. */
@@ -2885,7 +3098,7 @@ static void gl_driver_events(out_t *o, DWORD pid, ULONG64 ended, DWORD age_ms)
 
 /* The record's strings as the watcher uses them, read once at the game's end: each cut to its
  * field (the game may leave out the terminating NUL) and without control characters. */
-static wchar_t taken_version[64], taken_build[32], taken_language[16], taken_gpu[128], taken_hardware[128], taken_module[64];
+static wchar_t taken_version[64], taken_build[32], taken_language[16], taken_gpu[128], taken_hardware[128], taken_module[64], taken_failure[1024];
 /* The record's fault lines as the log gets them (take_text). */
 static char taken_text[TEXT_MOST + TEXT_MOST / 2];
 
@@ -2938,6 +3151,7 @@ static void take_strings(void)
     take_field(taken_gpu, shared->gpu, _countof(taken_gpu));
     take_field(taken_hardware, shared->hardware, _countof(taken_hardware));
     take_field(taken_module, shared->fault_module, _countof(taken_module));
+    take_field(taken_failure, shared->failure_text, _countof(taken_failure));
     take_text();
 }
 
@@ -3041,11 +3255,14 @@ static void error_line(DWORD code, int used_fault, wchar_t *out, size_t most)
     if (!MultiByteToWideChar(CP_UTF8, 0, text, -1, out, (int)most)) out[0] = 0;
 }
 
-static void show_dialog(DWORD code, int used_fault, const RECT *monitor, int activate)
+/* `failure`: the game's own report of one (moono_crash_failure), not a crash; else 0. */
+static void show_dialog(DWORD code, int used_fault, int failure, const RECT *monitor, int activate)
 {
     static crash_report_t r;
     r.language = crash_language(taken_language);
-    error_line(code, used_fault, r.error, _countof(r.error));
+    r.failure = failure;
+    if (failure) wcscpy_s(r.error, _countof(r.error), taken_failure);
+    else error_line(code, used_fault, r.error, _countof(r.error));
     r.exit_code = code;
     wcscpy_s(r.version, _countof(r.version), taken_version);
     wcscpy_s(r.game_build, _countof(r.game_build), taken_build);
@@ -3122,9 +3339,17 @@ int crash_watch(int argc, wchar_t **argv)
 
     HANDLE waits[2] = { game, wanted };
     RECT monitor = { 0, 0, 0, 0 };
+    ULONGLONG ticked = GetTickCount64();
     for (;;)
     {
-        DWORD woke = WaitForMultipleObjects(2, waits, FALSE, 1000);
+        /* The breadcrumbs looked at 4 times a second (crumb_look), the rest once a second. */
+        DWORD woke = WaitForMultipleObjects(2, waits, FALSE, 250);
+        if (woke == WAIT_TIMEOUT)
+        {
+            crumb_look();
+            if (GetTickCount64() - ticked < 1000) continue;
+            ticked = GetTickCount64();
+        }
         if (woke == WAIT_OBJECT_0 + 1)
         {
             /* The helper's crash (wer_helper.c), its exception in the shared record, or the game's. */
@@ -3164,7 +3389,14 @@ int crash_watch(int argc, wchar_t **argv)
         wer_value_remove(shared->wer_dll);
     if (!shared->installed) return 0;
     take_strings();
-    if (shared->clean && shared->clean_code == code) return 0;
+    if (shared->clean && shared->clean_code == code)
+    {
+        /* The player's own end: a window only for a failure it reports. */
+        LONG failure = shared->failure;
+        int show = failure ? dialog_wanted(code, 0, 0) : -1;
+        if (show >= 0) show_dialog(code, 0, failure, &monitor, show);
+        return 0;
+    }
     /* The rest of the game's standard error (its children may still hold the pipe). */
     if (reader) WaitForSingleObject(reader, 2000);
 
@@ -3232,6 +3464,9 @@ int crash_watch(int argc, wchar_t **argv)
             gl_driver_events(&o, GetProcessId(game), ((ULONG64)ended.dwHighDateTime << 32) | ended.dwLowDateTime, 600000);
     }
     int hang_dumped = hang_record(&o, end);
+    /* A crash, not a kill or an exit: the breadcrumb without its time (crumb_text). */
+    int crashed = explained || runtime.length || shared->fail_fast || (shared->fatal_tick && !shared->fatal_low) || is_fault(code) || code == 0xE0434352u;
+    crumb_record(&o, hang_dumped || hang.active || (hang.ended && end - hang.ended <= HANG_LATE_MS), crashed);
     put(&o, "[engine] native crash: the process ended with ");
     if (code < 0x10000) put_dec(&o, code); else put_hex(&o, code, 8);
     const char *name = exception_name(code);
@@ -3295,6 +3530,6 @@ int crash_watch(int argc, wchar_t **argv)
     }
     write_log(text, o.length);
     int activate = dialog_wanted(code, hang_dumped, unexplained && !reported && code < 0x10000 && !shared->exit_process);
-    if (activate >= 0) show_dialog(code, explained, &monitor, activate);
+    if (activate >= 0) show_dialog(code, explained, 0, &monitor, activate);
     return 0;
 }

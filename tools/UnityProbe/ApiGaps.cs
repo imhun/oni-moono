@@ -26,8 +26,29 @@
 //   mipmap  Texture2D.ignoreMipmapLimit: its defaults, what a texture of three colored levels
 //           draws under globalTextureMipmapLimit 0 to 5 as it is toggled, after LoadImage,
 //           Reinitialize and Instantiate, on non-readable and loaded textures.
+//   srgb    Texture.isDataSRGB: script textures by constructor (linear flag, GraphicsFormat),
+//           render textures by readWrite, loaded textures (anim atlases, sprites, fonts),
+//           destroyed, from a worker thread; and a texel's round trip through the Blit and
+//           ReadPixels a mod built on it does (All Duplicants is black!!!).
+//   tempsrgb RenderTexture.GetTemporary's read/write mode: sRGB, graphicsFormat and the
+//           descriptor's of each, whether a released temporary of one mode serves another, a
+//           descriptor asking for sRGB, and a texel's Blit round trip through each mode.
+//   texclone Object.Instantiate of a Texture2D: the clone's name, size, format, color space,
+//           sampler settings, texels (applied or not, on the CPU and as drawn), readable or not,
+//           of a loaded atlas, and whether the copies share texels.
+//   texarray Texture2DArray's constructors (what each makes, invalid arguments), GetPixels,
+//           SetPixels and their 32-bit forms by element and mip, Apply's mips and
+//           makeNoLongerReadable, Instantiate.
+//   cubemap Cubemap's constructors, GetPixel/SetPixel and GetPixels/SetPixels by face and mip,
+//           Apply, a non-readable cubemap, Instantiate.
+//   scenes  SceneManager.sceneCountInBuildSettings and SceneUtility's build index lookups.
 //   volume  AudioSource.volume: its default, what values read back, on disabled, inactive,
 //           instantiated and destroyed sources, from a worker thread.
+//   unload  Resources.UnloadAsset on each kind of object, made at run time or loaded from a file:
+//           whether it throws, what it logs and whether the object lives on.
+//   spritemask SpriteRenderer.maskInteraction in a scene without a SpriteMask, over a sprite whose
+//           material writes the stencil (U60's vistas): where each setting draws, with a material
+//           that tests the stencil and with the default sprite material.
 //   text    Input.inputString while a spec types (tests/e2e/probe-inputstring.yaml): each frame a
 //           key went down or the string is not empty, the string, the keys down and the
 //           selected object; with no field focused, in a uGUI InputField and in a
@@ -124,8 +145,9 @@ namespace SemanticsProbe
             {
                 ("rt", ActiveParts), ("shader", ShaderParts), ("rtctor", CtorParts), ("web", WebParts), ("webspin", WebSpinParts), ("curve", CurveParts),
                 ("copy", CopyParts), ("misc", MiscParts), ("ps", ParticleParts), ("bounds", BoundsParts), ("video", VideoParts),
-                ("gui", GuiParts), ("sync", SyncParts), ("mipmap", MipmapParts), ("volume", VolumeParts),
-                ("text", TextParts),
+                ("gui", GuiParts), ("sync", SyncParts), ("mipmap", MipmapParts), ("srgb", SrgbParts), ("volume", VolumeParts),
+                ("tempsrgb", TempSrgbParts), ("texclone", TexCloneParts), ("texarray", TexArrayParts), ("cubemap", CubemapParts),
+                ("scenes", ScenesParts), ("unload", UnloadParts), ("spritemask", SpriteMaskParts), ("text", TextParts),
             };
             foreach (var (name, run) in steps)
             {
@@ -1653,6 +1675,557 @@ namespace SemanticsProbe
             yield return null;
             L("destroyed " + Try(() => s.volume) + " / " + Try(() => { s.volume = 0.5f; return "ok"; }));
         }
+        // ---- srgb: Texture.isDataSRGB (All Duplicants is black!!!) ----
+
+        static string Srgb(Texture t) => Try(() => t.isDataSRGB);
+
+        /// A texel of `source` copied as the mod does: Blit into a temporary render texture of
+        /// the read/write mode its isDataSRGB picks, ReadPixels into a texture of the same linear
+        /// flag; the texel read back and the copy's isDataSRGB.
+        static string RoundTrip(Texture2D source, int x, int y)
+        {
+            bool linear = !source.isDataSRGB;
+            var copy = new Texture2D(source.width, source.height, TextureFormat.RGBA32, source.mipmapCount > 1, linear);
+            var previous = RenderTexture.active;
+            var rt = RenderTexture.GetTemporary(source.width, source.height, 0, RenderTextureFormat.ARGB32, linear ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
+            Graphics.Blit(source, rt);
+            RenderTexture.active = rt;
+            copy.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0, false);
+            RenderTexture.active = previous;
+            string rtSrgb = rt.sRGB + "/" + Srgb(rt);
+            RenderTexture.ReleaseTemporary(rt);
+            var c = copy.GetPixels32()[y * source.width + x];
+            string result = "linear=" + linear + " rt sRGB/isDataSRGB=" + rtSrgb + " copy isDataSRGB=" + Srgb(copy) + " texel=" + c.r + "," + c.g + "," + c.b + "," + c.a;
+            Destroy(copy);
+            return result;
+        }
+
+        IEnumerator SrgbParts()
+        {
+            L("activeColorSpace=" + QualitySettings.activeColorSpace);
+            L("new Texture2D(4, 4): " + Srgb(new Texture2D(4, 4)));
+            L("new Texture2D(4, 4, RGBA32, false): " + Srgb(new Texture2D(4, 4, TextureFormat.RGBA32, false)));
+            L("new Texture2D(4, 4, RGBA32, false, false): " + Srgb(new Texture2D(4, 4, TextureFormat.RGBA32, false, false)));
+            L("new Texture2D(4, 4, RGBA32, false, true): " + Srgb(new Texture2D(4, 4, TextureFormat.RGBA32, false, true)));
+            L("new Texture2D(4, 4, RGBA32, true, true): " + Srgb(new Texture2D(4, 4, TextureFormat.RGBA32, true, true)));
+            L("new Texture2D(4, 4, RGB24, false, true): " + Srgb(new Texture2D(4, 4, TextureFormat.RGB24, false, true)));
+            L("new Texture2D(4, 4, RFloat, false, false): " + Srgb(new Texture2D(4, 4, TextureFormat.RFloat, false, false)));
+            L("new Texture2D(4, 4, Alpha8, false, false): " + Srgb(new Texture2D(4, 4, TextureFormat.Alpha8, false, false)));
+            L("new Texture2D(4, 4, R8G8B8A8_SRGB): " + Srgb(new Texture2D(4, 4, GraphicsFormat.R8G8B8A8_SRGB, TextureCreationFlags.None)));
+            L("new Texture2D(4, 4, R8G8B8A8_UNorm): " + Srgb(new Texture2D(4, 4, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None)));
+            var reinit = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);
+            reinit.Reinitialize(8, 8);
+            L("linear, Reinitialize(8, 8): " + Srgb(reinit));
+            L("linear, Instantiate: " + Try(() => Instantiate(reinit).isDataSRGB));
+            L("new Texture2DArray(4, 4, 2, RGBA32, false, true): " + Try(() => new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, false, true).isDataSRGB));
+            L("new Texture2DArray(4, 4, 2, RGBA32, false, false): " + Try(() => new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, false, false).isDataSRGB));
+            L("new Cubemap(4, RGBA32, false): " + Try(() => new Cubemap(4, TextureFormat.RGBA32, false).isDataSRGB));
+            foreach (var rw in new[] { RenderTextureReadWrite.Default, RenderTextureReadWrite.Linear, RenderTextureReadWrite.sRGB })
+            {
+                var rt = new RenderTexture(4, 4, 0, RenderTextureFormat.ARGB32, rw);
+                L("new RenderTexture(ARGB32, " + rw + "): before Create " + Srgb(rt) + " sRGB=" + rt.sRGB + ", after " + Try(() => { rt.Create(); return rt.isDataSRGB; }));
+                rt.Release();
+                var tmp = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, rw);
+                L("GetTemporary(ARGB32, " + rw + "): " + Srgb(tmp) + " sRGB=" + tmp.sRGB);
+                RenderTexture.ReleaseTemporary(tmp);
+                var half = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGBHalf, rw);
+                L("GetTemporary(ARGBHalf, " + rw + "): " + Srgb(half));
+                RenderTexture.ReleaseTemporary(half);
+            }
+            L("new RenderTexture(4, 4, 0): " + Srgb(new RenderTexture(4, 4, 0)));
+            L("new RenderTexture(R8G8B8A8_SRGB): " + Srgb(new RenderTexture(4, 4, 0, GraphicsFormat.R8G8B8A8_SRGB)));
+            // Loaded textures: every one the player has, counted by name prefix kind.
+            var loaded = Resources.FindObjectsOfTypeAll<Texture2D>();
+            int srgbCount = 0, linearCount = 0;
+            var linearNames = new List<string>();
+            foreach (var t in loaded)
+            {
+                if (t.isDataSRGB) srgbCount++;
+                else { linearCount++; linearNames.Add(t.name); }
+            }
+            linearNames.Sort(StringComparer.Ordinal);
+            L("loaded Texture2D: sRGB " + srgbCount + " linear " + linearCount);
+            L("loaded linear, first 20: " + string.Join("|", linearNames.Take(20)));
+            int animSrgb = 0, animLinear = 0;
+            Texture2D atlas = null;
+            foreach (var anim in Assets.Anims)
+            {
+                if (anim == null) continue;
+                foreach (var t in anim.textureList)
+                {
+                    if (t == null) continue;
+                    if (atlas == null) atlas = t;
+                    if (t.isDataSRGB) animSrgb++; else animLinear++;
+                }
+            }
+            L("anim atlases: sRGB " + animSrgb + " linear " + animLinear);
+            if (atlas != null)
+            {
+                L("first atlas '" + atlas.name + "' " + atlas.width + "x" + atlas.height + " " + atlas.format + " mips=" + atlas.mipmapCount + " readable=" + atlas.isReadable + " isDataSRGB=" + Srgb(atlas));
+                L("first atlas round trip: " + Try(() => RoundTrip(atlas, atlas.width / 2, atlas.height / 2)));
+            }
+            var sprite = Assets.Sprites.Values.FirstOrDefault(s => s != null && s.texture != null);
+            if (sprite != null) L("sprite '" + sprite.name + "' texture " + sprite.texture.format + " isDataSRGB=" + Srgb(sprite.texture));
+            var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().OrderBy(f => f.name, StringComparer.Ordinal).FirstOrDefault(f => f.atlasTexture != null);
+            if (font != null) L("font '" + font.name + "' atlas " + font.atlasTexture.format + " isDataSRGB=" + Srgb(font.atlasTexture));
+            // A known texel through the mod's copy, from a script texture of each flag.
+            foreach (var linear in new[] { false, true })
+            {
+                var t = new Texture2D(4, 4, TextureFormat.RGBA32, false, linear);
+                t.SetPixels32(Enumerable.Repeat(new Color32(200, 120, 60, 255), 16).ToArray());
+                t.SetPixel(1, 1, new Color32(30, 90, 150, 128));
+                t.Apply(false, true);
+                L("script linear=" + linear + " (not readable) round trip (1,1): " + Try(() => RoundTrip(t, 1, 1)) + "; (2,2): " + Try(() => RoundTrip(t, 2, 2)));
+                Destroy(t);
+            }
+            string threaded = null;
+            var shared = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);
+            var thread = new Thread(() => threaded = Srgb(shared));
+            thread.Start();
+            thread.Join();
+            L("from a worker thread: " + threaded);
+            Destroy(shared);
+            yield return null;
+            L("destroyed: " + Srgb(shared));
+        }
+
+        // ---- tempsrgb, texclone, texarray, cubemap, scenes (Unity Explorer, mods' texture copies) ----
+
+        static string C(Color c) => "(" + F(c.r) + "," + F(c.g) + "," + F(c.b) + "," + F(c.a) + ")";
+        static string C32(Color32 c) => c.r + "," + c.g + "," + c.b + "," + c.a;
+        static string Cs(Color[] a) => a == null ? "null" : a.Length + ":" + string.Join(" ", a.Take(4).Select(C));
+        static string C32s(Color32[] a) => a == null ? "null" : a.Length + ":" + string.Join(" ", a.Take(4).Select(C32));
+
+        /// The texel (x, y) of `source` as drawn: Blit into a linear ARGB32 temporary, ReadPixels.
+        static string Drawn(Texture source, int x, int y)
+        {
+            var rt = RenderTexture.GetTemporary(source.width, source.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            var previous = RenderTexture.active;
+            Graphics.Blit(source, rt);
+            RenderTexture.active = rt;
+            var read = new Texture2D(source.width, source.height, TextureFormat.RGBA32, false, true);
+            read.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0, false);
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(rt);
+            var c = read.GetPixels32()[y * source.width + x];
+            Destroy(read);
+            return C32(c);
+        }
+
+        static string Tex(Texture t) => Try(() => "'" + t.name + "' " + t.width + "x" + t.height + " mips=" + t.mipmapCount + " readable=" + t.isReadable
+            + " isDataSRGB=" + t.isDataSRGB + " dim=" + t.dimension + " filter=" + t.filterMode + " wrap=" + t.wrapModeU + "/" + t.wrapModeV + "/" + t.wrapModeW
+            + " aniso=" + t.anisoLevel + " bias=" + F(t.mipMapBias) + " hide=" + t.hideFlags);
+
+        static string Rt(RenderTexture t) => Try(() => "sRGB=" + t.sRGB + " gf=" + t.graphicsFormat + " format=" + t.format + " desc.sRGB=" + t.descriptor.sRGB + " desc.gf=" + t.descriptor.graphicsFormat + " isDataSRGB=" + t.isDataSRGB);
+
+        IEnumerator TempSrgbParts()
+        {
+            L("activeColorSpace=" + QualitySettings.activeColorSpace);
+            foreach (var rw in new[] { RenderTextureReadWrite.Default, RenderTextureReadWrite.Linear, RenderTextureReadWrite.sRGB })
+            {
+                var tmp = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, rw);
+                L("GetTemporary(ARGB32, " + rw + "): " + Rt(tmp) + " created=" + tmp.IsCreated());
+                RenderTexture.ReleaseTemporary(tmp);
+                var half = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGBHalf, rw);
+                L("GetTemporary(ARGBHalf, " + rw + "): " + Rt(half));
+                RenderTexture.ReleaseTemporary(half);
+                var rt = new RenderTexture(4, 4, 0, RenderTextureFormat.ARGB32, rw);
+                L("new RenderTexture(ARGB32, " + rw + "): " + Rt(rt));
+                rt.Release();
+                Destroy(rt);
+            }
+            // Does a released temporary of one mode serve a request of another?
+            var modes = new[] { RenderTextureReadWrite.sRGB, RenderTextureReadWrite.Linear, RenderTextureReadWrite.Default };
+            foreach (var a in modes)
+                foreach (var b in modes)
+                {
+                    if (a == b) continue;
+                    var first = RenderTexture.GetTemporary(12, 12, 0, RenderTextureFormat.ARGB32, a);
+                    RenderTexture.ReleaseTemporary(first);
+                    var second = RenderTexture.GetTemporary(12, 12, 0, RenderTextureFormat.ARGB32, b);
+                    L("reuse " + a + " -> " + b + ": " + ReferenceEquals(first, second));
+                    RenderTexture.ReleaseTemporary(second);
+                }
+            var desc = new RenderTextureDescriptor(4, 4, RenderTextureFormat.ARGB32, 0);
+            L("descriptor(ARGB32): sRGB=" + desc.sRGB + " gf=" + desc.graphicsFormat);
+            desc.sRGB = true;
+            L("descriptor sRGB=true: sRGB=" + desc.sRGB + " gf=" + desc.graphicsFormat);
+            var fromDesc = RenderTexture.GetTemporary(desc);
+            L("GetTemporary(descriptor sRGB): " + Rt(fromDesc));
+            RenderTexture.ReleaseTemporary(fromDesc);
+            var ctorDesc = new RenderTexture(desc);
+            L("new RenderTexture(descriptor sRGB): " + Rt(ctorDesc) + ", after Create " + Try(() => { ctorDesc.Create(); return ctorDesc.graphicsFormat; }));
+            ctorDesc.Release();
+            Destroy(ctorDesc);
+            // A known texel through Blit into each mode and ReadPixels into a texture of each flag.
+            var source = new Texture2D(4, 4, TextureFormat.RGBA32, false, false);
+            source.SetPixels32(Enumerable.Repeat(new Color32(30, 90, 150, 128), 16).ToArray());
+            source.Apply();
+            foreach (var rw in modes)
+                foreach (var linear in new[] { false, true })
+                    L("round trip " + rw + " into linear=" + linear + ": " + Try(() =>
+                    {
+                        var rt = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, rw);
+                        var previous = RenderTexture.active;
+                        Graphics.Blit(source, rt);
+                        RenderTexture.active = rt;
+                        var read = new Texture2D(4, 4, TextureFormat.RGBA32, false, linear);
+                        read.ReadPixels(new Rect(0, 0, 4, 4), 0, 0, false);
+                        RenderTexture.active = previous;
+                        RenderTexture.ReleaseTemporary(rt);
+                        var c = read.GetPixels32()[5];
+                        Destroy(read);
+                        return C32(c);
+                    }));
+            Destroy(source);
+            yield return null;
+        }
+
+        IEnumerator TexCloneParts()
+        {
+            var src = new Texture2D(4, 4, TextureFormat.RGBA32, true, true) { name = "src", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, anisoLevel = 3, mipMapBias = 0.5f };
+            src.wrapModeV = TextureWrapMode.Mirror;
+            src.SetPixels32(Enumerable.Repeat(new Color32(200, 120, 60, 255), 16).ToArray());
+            src.SetPixel(1, 1, new Color32(30, 90, 150, 128));
+            src.Apply();
+            src.SetPixel(2, 2, new Color32(10, 20, 30, 40)); // not applied
+            L("src: " + Tex(src) + " format=" + src.format + " updateCount=" + src.updateCount + " ignoreMipmapLimit=" + Try(() => src.ignoreMipmapLimit));
+            Texture2D clone = null;
+            L("Instantiate: " + Try(() => (clone = Instantiate(src)) == null ? "null" : "ok"));
+            if (clone != null)
+            {
+                L("clone: " + Tex(clone) + " format=" + Try(() => clone.format) + " updateCount=" + Try(() => clone.updateCount) + " ignoreMipmapLimit=" + Try(() => clone.ignoreMipmapLimit) + " type=" + clone.GetType().Name + " same=" + ReferenceEquals(clone, src) + " ids differ=" + (clone.GetInstanceID() != src.GetInstanceID()));
+                L("clone texels: (1,1) " + Try(() => C32(clone.GetPixel(1, 1))) + " (2,2) " + Try(() => C32(clone.GetPixel(2, 2))) + " (0,0) " + Try(() => C32(clone.GetPixel(0, 0))) + " mip1 (0,0) " + Try(() => C(clone.GetPixel(0, 0, 1))));
+                L("clone raw bytes: " + Try(() => clone.GetRawTextureData().Length));
+                L("drawn: src (1,1) " + Try(() => Drawn(src, 1, 1)) + " (2,2) " + Try(() => Drawn(src, 2, 2)) + "; clone (1,1) " + Try(() => Drawn(clone, 1, 1)) + " (2,2) " + Try(() => Drawn(clone, 2, 2)));
+                L("clone SetPixel(1,1) then src (1,1): " + Try(() => { clone.SetPixel(1, 1, Color.red); return C32(src.GetPixel(1, 1)); }) + " clone " + Try(() => C32(clone.GetPixel(1, 1))));
+                L("src SetPixel(0,0) then clone (0,0): " + Try(() => { src.SetPixel(0, 0, Color.green); return C32(clone.GetPixel(0, 0)); }));
+                var cc = Instantiate(clone);
+                L("clone of clone: " + Try(() => "'" + cc.name + "'"));
+                Destroy(cc);
+                L("Instantiate(texture, parent): " + Try(() => { var p = new GameObject("p"); var t = Instantiate(src, p.transform); var r = "'" + t.name + "'"; Destroy(t); Destroy(p); return r; }));
+            }
+            var srgbTex = new Texture2D(2, 2) { name = "srgb" };
+            L("sRGB clone: " + Try(() => { var c = Instantiate(srgbTex); var r = Tex(c); Destroy(c); return r; }));
+            var noName = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            L("unnamed RGB24 clone: " + Try(() => { var c = Instantiate(noName); var r = Tex(c) + " format=" + c.format; Destroy(c); return r; }));
+            var gfTex = new Texture2D(2, 2, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None) { name = "gf" };
+            L("UNorm GraphicsFormat clone: " + Try(() => { var c = Instantiate(gfTex); var r = Tex(c) + " format=" + c.format; Destroy(c); return r; }));
+            var locked = new Texture2D(4, 4, TextureFormat.RGBA32, false, false) { name = "locked" };
+            locked.SetPixels32(Enumerable.Repeat(new Color32(30, 90, 150, 128), 16).ToArray());
+            locked.Apply(false, true);
+            Texture2D lockedClone = null;
+            L("non-readable Instantiate: " + Try(() => (lockedClone = Instantiate(locked)) == null ? "null" : Tex(lockedClone)));
+            if (lockedClone != null)
+            {
+                L("non-readable clone GetPixel: " + Try(() => C32(lockedClone.GetPixel(1, 1))) + " drawn " + Try(() => Drawn(lockedClone, 1, 1)));
+                Destroy(lockedClone);
+            }
+            yield return null;
+            var atlas = Assets.Anims?.Where(a => a != null).SelectMany(a => a.textureList).FirstOrDefault(t => t != null);
+            if (atlas != null)
+            {
+                Texture2D atlasClone = null;
+                L("atlas: " + Tex(atlas) + " format=" + atlas.format);
+                L("atlas Instantiate: " + Try(() => (atlasClone = Instantiate(atlas)) == null ? "null" : Tex(atlasClone) + " format=" + atlasClone.format));
+                if (atlasClone != null)
+                {
+                    int x = atlas.width / 2, y = atlas.height / 2;
+                    L("atlas drawn " + Try(() => Drawn(atlas, x, y)) + " clone drawn " + Try(() => Drawn(atlasClone, x, y)));
+                    Destroy(atlasClone);
+                }
+            }
+            yield return null;
+            if (clone != null) Destroy(clone);
+            yield return null;
+            L("destroyed clone name: " + Try(() => clone.name) + " src still " + Try(() => src.name));
+            L("Instantiate destroyed: " + Try(() => Instantiate(clone) == null ? "null" : "ok"));
+            Destroy(src);
+        }
+
+        static string Arr(Texture2DArray t) => Tex(t) + " depth=" + Try(() => t.depth) + " format=" + Try(() => t.format);
+
+        IEnumerator TexArrayParts()
+        {
+            L("allSlices=" + Try(() => Texture2DArray.allSlices));
+            L("(4,4,2,RGBA32,false): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, false))));
+            L("(4,4,2,RGBA32,true): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, true))));
+            L("(4,4,2,RGBA32,false,true): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, false, true))));
+            L("(4,4,2,RGBA32,false,false,true): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, false, false, true))));
+            L("(8,4,3,RGB24,mips 2,linear): " + Try(() => Arr(new Texture2DArray(8, 4, 3, TextureFormat.RGB24, 2, true))));
+            L("(4,4,2,R8G8B8A8_SRGB,None): " + Try(() => Arr(new Texture2DArray(4, 4, 2, GraphicsFormat.R8G8B8A8_SRGB, TextureCreationFlags.None))));
+            L("(4,4,2,R8G8B8A8_UNorm,MipChain): " + Try(() => Arr(new Texture2DArray(4, 4, 2, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.MipChain))));
+            L("(4,4,2,R8G8B8A8_UNorm,MipChain,2): " + Try(() => Arr(new Texture2DArray(4, 4, 2, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.MipChain, 2))));
+            L("(4,4,2,DefaultFormat.LDR,None): " + Try(() => Arr(new Texture2DArray(4, 4, 2, DefaultFormat.LDR, TextureCreationFlags.None))));
+            L("(4,4,2,DefaultFormat.HDR,None): " + Try(() => Arr(new Texture2DArray(4, 4, 2, DefaultFormat.HDR, TextureCreationFlags.None))));
+            L("(4,4,2,ARGB32,false): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.ARGB32, false))));
+            L("(4,4,2,RFloat,false): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.RFloat, false))));
+            L("(4,4,2,DXT5,false): " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.DXT5, false))));
+            L("depth 0: " + Try(() => Arr(new Texture2DArray(4, 4, 0, TextureFormat.RGBA32, false))));
+            L("width 0: " + Try(() => Arr(new Texture2DArray(0, 4, 2, TextureFormat.RGBA32, false))));
+            L("width -1: " + Try(() => Arr(new Texture2DArray(-1, 4, 2, TextureFormat.RGBA32, false))));
+            L("mips 9 of 4x4: " + Try(() => Arr(new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, 9, false))));
+            var a = new Texture2DArray(4, 4, 2, TextureFormat.RGBA32, true) { name = "arr" };
+            L("fresh GetPixels(0): " + Try(() => Cs(a.GetPixels(0))) + " GetPixels32(1, 1): " + Try(() => C32s(a.GetPixels32(1, 1))));
+            L("uninitialized GetPixels32(0): " + Try(() => C32s(new Texture2DArray(2, 2, 1, TextureFormat.RGBA32, false, false, true).GetPixels32(0))));
+            var red = Enumerable.Repeat(new Color(1f, 0f, 0f, 1f), 16).ToArray();
+            var blue = Enumerable.Repeat(new Color32(0, 0, 255, 128), 16).ToArray();
+            L("SetPixels(red, 0): " + Try(() => { a.SetPixels(red, 0); return "ok"; }) + " SetPixels32(blue, 1): " + Try(() => { a.SetPixels32(blue, 1); return "ok"; }));
+            L("read 0: " + Try(() => Cs(a.GetPixels(0))) + " read 1: " + Try(() => C32s(a.GetPixels32(1))) + " mip1 of 0 before Apply: " + Try(() => Cs(a.GetPixels(0, 1))));
+            L("updateCount before Apply " + Try(() => a.updateCount));
+            L("Apply(): " + Try(() => { a.Apply(); return "ok"; }) + " mip1 of 0: " + Try(() => Cs(a.GetPixels(0, 1))) + " mip2 of 1: " + Try(() => C32s(a.GetPixels32(1, 2))) + " updateCount " + Try(() => a.updateCount));
+            L("SetPixels(colors, 1, 1): " + Try(() => { a.SetPixels(Enumerable.Repeat(Color.green, 4).ToArray(), 1, 1); return C32s(a.GetPixels32(1, 1)); }));
+            L("Apply(false): " + Try(() => { a.SetPixels(red, 1); a.Apply(false); return C32s(a.GetPixels32(1, 1)); }));
+            L("short array: " + Try(() => { a.SetPixels(new Color[3], 0); return "ok"; }));
+            L("short array 32: " + Try(() => { a.SetPixels32(new Color32[3], 0); return "ok"; }));
+            L("long array: " + Try(() => { a.SetPixels(new Color[20], 0); return C32s(a.GetPixels32(0)); }));
+            L("null array: " + Try(() => { a.SetPixels(null, 0); return "ok"; }));
+            L("element 2: " + Try(() => Cs(a.GetPixels(2))) + " set " + Try(() => { a.SetPixels(red, 2); return "ok"; }));
+            L("element -1: " + Try(() => Cs(a.GetPixels(-1))) + " set " + Try(() => { a.SetPixels(red, -1); return "ok"; }));
+            L("mip 3: " + Try(() => Cs(a.GetPixels(0, 3))) + " set " + Try(() => { a.SetPixels(red, 0, 3); return "ok"; }));
+            L("RFloat GetPixels: " + Try(() => { var f = new Texture2DArray(2, 2, 1, TextureFormat.RFloat, false); f.SetPixels(Enumerable.Repeat(new Color(0.25f, 0.5f, 0.75f, 0.5f), 4).ToArray(), 0); return Cs(f.GetPixels(0)); }));
+            L("DXT5 GetPixels: " + Try(() => Cs(new Texture2DArray(4, 4, 1, TextureFormat.DXT5, false).GetPixels(0))) + " set " + Try(() => { new Texture2DArray(4, 4, 1, TextureFormat.DXT5, false).SetPixels(red, 0); return "ok"; }));
+            L("wrap and filter: " + Try(() => { a.wrapMode = TextureWrapMode.Clamp; a.filterMode = FilterMode.Point; return a.wrapModeU + "/" + a.filterMode; }));
+            Texture2DArray copy = null;
+            L("Instantiate: " + Try(() => Arr(copy = Instantiate(a))) + " texels " + Try(() => C32s(copy.GetPixels32(1))));
+            if (copy != null) Destroy(copy);
+            L("Apply(false, true): " + Try(() => { a.Apply(false, true); return Arr(a); }));
+            L("non-readable GetPixels: " + Try(() => Cs(a.GetPixels(0))) + " SetPixels: " + Try(() => { a.SetPixels(red, 0); return "ok"; }) + " Apply: " + Try(() => { a.Apply(); return "ok"; }));
+            L("non-readable Instantiate: " + Try(() => { var c = Instantiate(a); var r = Arr(c); Destroy(c); return r; }));
+            Destroy(a);
+            yield return null;
+            L("destroyed: " + Try(() => a.depth) + " / " + Try(() => Cs(a.GetPixels(0))));
+        }
+
+        static string Cube(Cubemap t) => Tex(t) + " format=" + Try(() => t.format);
+
+        IEnumerator CubemapParts()
+        {
+            L("(4,RGBA32,false): " + Try(() => Cube(new Cubemap(4, TextureFormat.RGBA32, false))));
+            L("(4,RGBA32,true): " + Try(() => Cube(new Cubemap(4, TextureFormat.RGBA32, true))));
+            L("(4,RGBA32,false,true): " + Try(() => Cube(new Cubemap(4, TextureFormat.RGBA32, false, true))));
+            L("(4,RGBA32,mips 2): " + Try(() => Cube(new Cubemap(4, TextureFormat.RGBA32, 2))));
+            L("(4,RGB24,mips 1,true): " + Try(() => Cube(new Cubemap(4, TextureFormat.RGB24, 1, true))));
+            L("(4,R8G8B8A8_SRGB,None): " + Try(() => Cube(new Cubemap(4, GraphicsFormat.R8G8B8A8_SRGB, TextureCreationFlags.None))));
+            L("(4,R8G8B8A8_UNorm,MipChain): " + Try(() => Cube(new Cubemap(4, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.MipChain))));
+            L("(4,R8G8B8A8_UNorm,MipChain,2): " + Try(() => Cube(new Cubemap(4, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.MipChain, 2))));
+            L("(4,DefaultFormat.LDR,None): " + Try(() => Cube(new Cubemap(4, DefaultFormat.LDR, TextureCreationFlags.None))));
+            L("(4,DefaultFormat.LDR,None,1): " + Try(() => Cube(new Cubemap(4, DefaultFormat.LDR, TextureCreationFlags.None, 1))));
+            L("(4,RFloat,false): " + Try(() => Cube(new Cubemap(4, TextureFormat.RFloat, false))));
+            L("(4,DXT5,false): " + Try(() => Cube(new Cubemap(4, TextureFormat.DXT5, false))));
+            L("(6,RGBA32,true) non-power-of-two: " + Try(() => Cube(new Cubemap(6, TextureFormat.RGBA32, true))));
+            L("width 0: " + Try(() => Cube(new Cubemap(0, TextureFormat.RGBA32, false))));
+            L("width -1: " + Try(() => Cube(new Cubemap(-1, TextureFormat.RGBA32, false))));
+            var c = new Cubemap(4, TextureFormat.RGBA32, true) { name = "cube" };
+            L("fresh GetPixel(PositiveX,0,0): " + Try(() => C(c.GetPixel(CubemapFace.PositiveX, 0, 0))) + " GetPixels(NegativeZ): " + Try(() => Cs(c.GetPixels(CubemapFace.NegativeZ))));
+            L("uninitialized GetPixel: " + Try(() => C(new Cubemap(2, TextureFormat.RGBA32, false, true).GetPixel(CubemapFace.PositiveY, 0, 0))));
+            L("SetPixel(NegativeX,1,2,red): " + Try(() => { c.SetPixel(CubemapFace.NegativeX, 1, 2, Color.red); return C(c.GetPixel(CubemapFace.NegativeX, 1, 2)) + " other face " + C(c.GetPixel(CubemapFace.PositiveX, 1, 2)); }));
+            var blue = Enumerable.Repeat(new Color(0f, 0f, 1f, 0.5f), 16).ToArray();
+            L("SetPixels(blue, PositiveY): " + Try(() => { c.SetPixels(blue, CubemapFace.PositiveY); return Cs(c.GetPixels(CubemapFace.PositiveY)); }));
+            L("mip1 before Apply: " + Try(() => Cs(c.GetPixels(CubemapFace.PositiveY, 1))));
+            L("Apply(): " + Try(() => { c.Apply(); return "ok"; }) + " mip1: " + Try(() => Cs(c.GetPixels(CubemapFace.PositiveY, 1))) + " mip2 NegativeX: " + Try(() => C(c.GetPixel(CubemapFace.NegativeX, 0, 0, 2))));
+            L("SetPixels(colors, NegativeY, 1): " + Try(() => { c.SetPixels(Enumerable.Repeat(Color.green, 4).ToArray(), CubemapFace.NegativeY, 1); return Cs(c.GetPixels(CubemapFace.NegativeY, 1)); }));
+            L("SetPixel mip 1: " + Try(() => { c.SetPixel(CubemapFace.PositiveZ, 1, 1, Color.white, 1); return C(c.GetPixel(CubemapFace.PositiveZ, 1, 1, 1)); }));
+            L("out of range (5,-1): " + Try(() => C(c.GetPixel(CubemapFace.NegativeX, 5, -1))) + " (4,4) " + Try(() => C(c.GetPixel(CubemapFace.NegativeX, 4, 4))) + " (-1,0) " + Try(() => C(c.GetPixel(CubemapFace.NegativeX, -1, 0))));
+            L("set out of range (9,9): " + Try(() => { c.SetPixel(CubemapFace.NegativeX, 9, 9, Color.black); return C(c.GetPixel(CubemapFace.NegativeX, 1, 1)); }));
+            L("face Unknown: " + Try(() => C(c.GetPixel(CubemapFace.Unknown, 0, 0))) + " GetPixels " + Try(() => Cs(c.GetPixels(CubemapFace.Unknown))) + " SetPixels " + Try(() => { c.SetPixels(blue, CubemapFace.Unknown); return "ok"; }));
+            L("face 6: " + Try(() => C(c.GetPixel((CubemapFace)6, 0, 0))) + " GetPixels " + Try(() => Cs(c.GetPixels((CubemapFace)6))));
+            L("mip 3: " + Try(() => C(c.GetPixel(CubemapFace.PositiveX, 0, 0, 3))) + " GetPixels " + Try(() => Cs(c.GetPixels(CubemapFace.PositiveX, 3))) + " SetPixels " + Try(() => { c.SetPixels(blue, CubemapFace.PositiveX, 3); return "ok"; }));
+            L("short array: " + Try(() => { c.SetPixels(new Color[3], CubemapFace.PositiveX); return "ok"; }));
+            L("long array: " + Try(() => { c.SetPixels(new Color[20], CubemapFace.PositiveX); return Cs(c.GetPixels(CubemapFace.PositiveX)); }));
+            L("null array: " + Try(() => { c.SetPixels(null, CubemapFace.PositiveX); return "ok"; }));
+            L("RFloat: " + Try(() => { var f = new Cubemap(2, TextureFormat.RFloat, false); f.SetPixel(CubemapFace.PositiveX, 0, 0, new Color(0.25f, 0.5f, 0.75f, 0.5f)); return C(f.GetPixel(CubemapFace.PositiveX, 0, 0)) + " " + Cs(f.GetPixels(CubemapFace.PositiveX)); }));
+            L("DXT5 GetPixel: " + Try(() => C(new Cubemap(4, TextureFormat.DXT5, false).GetPixel(CubemapFace.PositiveX, 0, 0))) + " GetPixels " + Try(() => Cs(new Cubemap(4, TextureFormat.DXT5, false).GetPixels(CubemapFace.PositiveX))));
+            L("updateCount " + Try(() => c.updateCount));
+            Cubemap copy = null;
+            L("Instantiate: " + Try(() => Cube(copy = Instantiate(c))) + " texel " + Try(() => C(copy.GetPixel(CubemapFace.NegativeX, 1, 2))));
+            if (copy != null) Destroy(copy);
+            L("Apply(false, true): " + Try(() => { c.Apply(false, true); return Cube(c); }));
+            L("non-readable GetPixel: " + Try(() => C(c.GetPixel(CubemapFace.PositiveX, 0, 0))) + " GetPixels " + Try(() => Cs(c.GetPixels(CubemapFace.PositiveX))) + " SetPixels " + Try(() => { c.SetPixels(blue, CubemapFace.PositiveX); return "ok"; }) + " SetPixel " + Try(() => { c.SetPixel(CubemapFace.PositiveX, 0, 0, Color.red); return "ok"; }) + " Apply " + Try(() => { c.Apply(); return "ok"; }));
+            Destroy(c);
+            yield return null;
+            L("destroyed: " + Try(() => c.width) + " / " + Try(() => C(c.GetPixel(CubemapFace.PositiveX, 0, 0))));
+        }
+
+        IEnumerator ScenesParts()
+        {
+            int count = -1;
+            L("sceneCountInBuildSettings=" + Try(() => count = SceneManager.sceneCountInBuildSettings) + " sceneCount=" + SceneManager.sceneCount);
+            for (int i = -1; i <= Math.Max(count, 0); i++)
+            {
+                int index = i;
+                L("build index " + i + ": path " + Try(() => SceneUtility.GetScenePathByBuildIndex(index)) + " scene " + Try(() => { var s = SceneManager.GetSceneByBuildIndex(index); return s.IsValid() + "/" + s.name + "/" + s.buildIndex; }));
+            }
+            var active = SceneManager.GetActiveScene();
+            L("active '" + active.name + "' path '" + active.path + "' buildIndex " + active.buildIndex);
+            foreach (var path in new[] { active.path, active.name, "Assets/scenes/nope.unity", "", null })
+                L("GetBuildIndexByScenePath(" + (path == null ? "null" : "'" + path + "'") + "): " + Try(() => SceneUtility.GetBuildIndexByScenePath(path)));
+            L("from a worker thread: " + Try(() => { object r = null; var t = new Thread(() => r = Try(() => SceneManager.sceneCountInBuildSettings + " " + SceneUtility.GetScenePathByBuildIndex(0))); t.Start(); t.Join(); return r; }));
+            yield return null;
+        }
+
+        // ----- unload: Resources.UnloadAsset (a mod's vista made of run-time sprites) -----
+
+        class ProbeAsset : ScriptableObject { }
+
+        static readonly List<string> unloadLogs = new List<string>();
+
+        static void OnUnloadLog(string msg, string trace, LogType type)
+            => unloadLogs.Add(type + " '" + msg.Replace("\n", "\\n") + "' trace '" + trace.Trim().Replace("\n", " | ") + "'");
+
+        static void Unload(string label, UnityEngine.Object o)
+        {
+            unloadLogs.Clear();
+            int id = o is null ? 0 : o.GetInstanceID();
+            Application.logMessageReceived += OnUnloadLog;
+            string result;
+            try
+            {
+                Resources.UnloadAsset(o);
+                result = "returns";
+            }
+            catch (Exception e)
+            {
+                result = "THROWS " + Ex(e);
+            }
+            finally { Application.logMessageReceived -= OnUnloadLog; }
+            L(label + ": id " + (id > 0 ? "file" : id < 0 ? "runtime" : "none") + " " + result + " alive " + (o != null) + " logs " + unloadLogs.Count);
+            foreach (var log in unloadLogs) L(label + " log " + log);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void UnloadClip() => Unload("run-time audio clip", AudioClip.Create("probe", 64, 1, 44100, false));
+
+        IEnumerator UnloadParts()
+        {
+            Unload("null", null);
+            var gone = new Texture2D(4, 4);
+            DestroyImmediate(gone);
+            Unload("destroyed texture", gone);
+            var texture = new Texture2D(4, 4);
+            Unload("run-time texture", texture);
+            var sprite = Sprite.Create(texture, new Rect(0, 0, 4, 4), Vector2.zero);
+            Unload("run-time sprite", sprite);
+            Unload("run-time texture of a sprite", texture);
+            Unload("run-time render texture", new RenderTexture(4, 4, 0));
+            Unload("run-time material", new Material(Shader.Find("Sprites/Default")));
+            Unload("run-time mesh", new Mesh());
+            Unload("run-time ScriptableObject", ScriptableObject.CreateInstance<ProbeAsset>());
+            try { UnloadClip(); }
+            catch (MissingMethodException) { L("run-time audio clip: no AudioClip.Create"); }
+            var go = new GameObject("probe object", typeof(BoxCollider));
+            Unload("GameObject", go);
+            Unload("Transform", go.transform);
+            Unload("component", go.GetComponent<BoxCollider>());
+            Unload("MonoBehaviour", this);
+            Destroy(go);
+
+            var file = Resources.Load<Sprite>("vistas/forest/outline_0");
+            L("file sprite " + (file != null) + " runtime copies next");
+            if (file != null)
+            {
+                Unload("clone of a file sprite", Instantiate(file));
+                var fileTexture = file.texture;
+                Unload("file sprite", file);
+                L("file sprite after: texture " + (file != null && file.texture != null) + " vertices " + Try(() => file.vertices.Length));
+                Unload("file sprite twice", file);
+                Unload("file texture", fileTexture);
+                Unload("file texture twice", fileTexture);
+                L("file sprite loaded again is the same " + ReferenceEquals(Resources.Load<Sprite>("vistas/forest/outline_0"), file));
+            }
+            foreach (var (label, type) in new (string, Type)[] { ("file material", typeof(Material)), ("file mesh", typeof(Mesh)), ("file font", typeof(Font)), ("file shader", typeof(Shader)), ("file text asset", typeof(TextAsset)), ("file ScriptableObject", typeof(ScriptableObject)) })
+            {
+                var o = Resources.FindObjectsOfTypeAll(type).Where(x => x.GetInstanceID() > 0).OrderBy(x => x.GetInstanceID()).FirstOrDefault();
+                if (o == null) L(label + ": none loaded");
+                else Unload(label, o);
+            }
+            var prefab = Resources.FindObjectsOfTypeAll<GameObject>().Where(x => x.GetInstanceID() > 0 && !x.scene.IsValid()).OrderBy(x => x.GetInstanceID()).FirstOrDefault();
+            if (prefab == null) L("prefab: none loaded");
+            else
+            {
+                Unload("prefab", prefab);
+                Unload("prefab component", prefab.transform);
+            }
+            var bundle = AssetBundle.GetAllLoadedAssetBundles().FirstOrDefault();
+            if (bundle == null) L("bundle: none loaded");
+            else Unload("bundle", bundle);
+            L("from a worker thread: " + Try(() => { object r = null; var t = new Thread(() => r = Try(() => { Resources.UnloadAsset(texture); return "returns"; })); t.Start(); t.Join(); return r; }));
+            yield return null;
+        }
+
+        // ----- spritemask: SpriteRenderer.maskInteraction (U60's vista outlines) -----
+
+        const int MaskLayer = 31;
+
+        static SpriteRenderer MaskSprite(string name, Sprite sprite, Material material, int order)
+        {
+            var go = new GameObject(name) { layer = MaskLayer };
+            go.transform.position = new Vector3(5000f, 5000f, 0f);
+            var r = go.AddComponent<SpriteRenderer>();
+            r.sprite = sprite;
+            r.sharedMaterial = material;
+            r.sortingOrder = order;
+            return r;
+        }
+
+        IEnumerator SpriteMaskParts()
+        {
+            Shader Find(string name) => Shader.Find(name) ?? Resources.FindObjectsOfTypeAll<Shader>().FirstOrDefault(s => s.name == name);
+            Shader mask = Find("Klei/Sprite2DMask"), parallax = Find("Unlit/Beached_Parallax");
+            L("shaders " + (mask != null) + " " + (parallax != null));
+            if (mask == null || parallax == null) yield break;
+            // The body: opaque green on its left half, transparent on its right one.
+            var half = new Texture2D(8, 8, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+            var full = new Texture2D(8, 8, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                {
+                    half.SetPixel(x, y, x < 4 ? Color.green : Color.clear);
+                    full.SetPixel(x, y, Color.red);
+                }
+            half.Apply();
+            full.Apply();
+            var rect = new Rect(0, 0, 8, 8);
+            var center = new Vector2(0.5f, 0.5f);
+            var halfSprite = Sprite.Create(half, rect, center, 8f, 0, SpriteMeshType.FullRect);
+            var fullSprite = Sprite.Create(full, rect, center, 8f, 0, SpriteMeshType.FullRect);
+            var target = new RenderTexture(8, 8, 24, RenderTextureFormat.ARGB32);
+            var camera = new GameObject("spritemask camera").AddComponent<Camera>();
+            camera.enabled = false;
+            camera.transform.position = new Vector3(5000f, 5000f, -10f);
+            camera.orthographic = true;
+            camera.orthographicSize = 0.5f;
+            camera.cullingMask = 1 << MaskLayer;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = Color.black;
+            camera.targetTexture = target;
+            foreach (int reference in new[] { 1, 2, 3 })
+            {
+                var bodyMaterial = new Material(mask) { renderQueue = 2995 };
+                bodyMaterial.SetFloat("_StencilRef", reference);
+                var testing = new Material(parallax) { renderQueue = 3000 };
+                testing.SetFloat("_StencilRef", reference);
+                testing.SetFloat("_Distance", 0f);
+                var plain = new Material(Shader.Find("Sprites/Default")) { renderQueue = 3000 };
+                foreach (var (label, material) in new[] { ("stencil material", testing), ("default material", plain) })
+                    foreach (bool withBody in new[] { true, false })
+                        for (int interaction = 0; interaction < 3; interaction++)
+                        {
+                            var body = MaskSprite("body", halfSprite, bodyMaterial, -6);
+                            body.enabled = withBody;
+                            var border = MaskSprite("border", fullSprite, material, -1);
+                            border.maskInteraction = (SpriteMaskInteraction)interaction;
+                            camera.Render();
+                            var texels = Texels(target).Split('/')[4].Split(' ');
+                            L("ref " + reference + " " + label + (withBody ? " body" : " no body") + " interaction " + interaction + ": inside " + texels[1] + " outside " + texels[6]);
+                            DestroyImmediate(body.gameObject);
+                            DestroyImmediate(border.gameObject);
+                        }
+            }
+            Destroy(camera.gameObject);
+            yield return null;
+        }
+
         // ---- text: Input.inputString (联机 Mod's LAN address prompt) ----
 
         static string Esc(string s)

@@ -99,14 +99,5 @@ namespace OniMoono.Tests
                 ScreenManagerPrefs.Record(Game, FullScreenMode.FullScreenWindow, 2560, 1440, new DisplayMode(2560, 1440, 60, 1));
                 Assert.Equal(new ScreenManagerPrefs.Window(-1, -1, FullScreenMode.FullScreenWindow), ScreenManagerPrefs.Saved(Game));
             });
-
-        [Fact]
-        public void AWindowedRunRecordsTheWindowNotTheScaledRenderSize()
-        {
-            Assert.Equal((3584, 2122),
-                ScreenManagerPrefs.RecordedSize(FullScreenMode.Windowed, 2688, 1592, 3584, 2122));
-            Assert.Equal((2688, 1592),
-                ScreenManagerPrefs.RecordedSize(FullScreenMode.FullScreenWindow, 2688, 1592, 3584, 2240));
-        }
     }
 }

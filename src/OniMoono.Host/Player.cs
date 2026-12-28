@@ -46,6 +46,7 @@ namespace OniMoono.Host
                 if (options.NoUiReorder) OniMoono.Engine.UI.CanvasSystem.Reorder = false;
                 OniMoono.Desktop.Gl.GlBindless.Forced = options.Bindless;
                 OniMoono.Desktop.Gl.DxgiSwapChain.Enabled = options.Dxgi != false;
+                OniMoono.Desktop.Win32TitleBar.Dark = options.DarkTitleBar;
                 OniMoono.Desktop.Gl.DxgiSwapChain.Repeats = options.StallRepeats != false;
                 OniMoono.Engine.Rendering.RenderDevice device;
                 try
@@ -82,7 +83,6 @@ namespace OniMoono.Host
             SceneLoader.LoadNow(0);
             StartupProgress.Checkpoint("scene0");
             hooks.Run(RuntimeInitializeLoadType.AfterSceneLoad);
-            BrutalCredit.Install();
 
             var clock = Stopwatch.StartNew();
             double last = 0;
@@ -111,7 +111,12 @@ namespace OniMoono.Host
                 if (frame == 0 && OniMoono.Engine.Platform.MainThreadPump.FirstFrameEnded() is { } startupGaps) EngineLog.Engine(startupGaps);
                 StartupProgress.FrameEnded(frame);
                 // At the menu: the caches' unused entries go, off the main thread.
-                if (StartupProgress.Done) CachePrune.StartOnce();
+                if (StartupProgress.Done)
+                {
+                    CachePrune.StartOnce();
+                    // This version has started: the previous one goes.
+                    Install.VersionedStart.Started(EngineLog.Engine);
+                }
                 if (options.LogPointerHits) PointerHitLog.Frame(frame);
                 NativeCrashes.Frame(frame);
                 TestHookSeam.FrameEnded?.Invoke(frame);
@@ -190,19 +195,41 @@ namespace OniMoono.Host
 
         /// No renderer could start (Renderers.Open tried each): the player is told why, with each
         /// renderer's reason, and the game ends with exit code 1, a quit and no crash. No window
-        /// exists, so the message comes as at a quit for an error (TellBeforeQuit).
+        /// exists: the crash window tells it, with the log to report, once the process has ended, or
+        /// without one a message as at a quit for an error (TellBeforeQuit).
         static int NoGraphics(OniMoono.Desktop.GraphicsUnavailableException e)
         {
             EngineLog.Engine($"renderer: none could start ({string.Join("; ", e.Reasons)})");
             var message = Launch.StartText.Text(Launch.StartText.NoGraphics,
                 string.Join("\n", e.Reasons.Select(r => "• " + r)), EngineLog.FilePath ?? Application.consoleLogPath);
-            EngineLog.Engine($"Quit: the error for the player: {Launch.StandaloneLaunch.TellBeforeQuit(message)}");
+            var told = NativeCrashes.Failure(NativeCrashes.FailureKind.Graphics, string.Join("; ", e.Reasons)) ? "the crash window" : Launch.StandaloneLaunch.TellBeforeQuit(message);
+            EngineLog.Engine($"Quit: the error for the player: {told}");
             EngineLog.Engine("Exiting after 0 frames with code 1");
             EngineLog.Close();
             Console.Out.Flush();
             Console.Error.Flush();
             ProcessExit(1);
             return 1;
+        }
+
+        static readonly object stopping = new();
+
+        /// A file the game can't go on without (AssemblyPolicy: one of Moono's own an antivirus
+        /// blocks, a game file another process holds), whenever the game first needs it: the error
+        /// for the player as at a quit for one (TellBeforeQuit), then the process ends with 2, as
+        /// Program's start-up messages do. Once: another thread's failure waits here until then.
+        internal static void StopForFile(string logLine, string message)
+        {
+            lock (stopping)
+            {
+                EngineLog.Engine(logLine);
+                EngineLog.Engine($"Quit: the error for the player: {Launch.StandaloneLaunch.TellBeforeQuit(message)}");
+                EngineLog.Engine("Exiting with code 2");
+                EngineLog.Close();
+                Console.Out.Flush();
+                Console.Error.Flush();
+                ProcessExit(2);
+            }
         }
 
         /// The window and its graphics device for the renderer option (Renderers.Open: Vulkan
@@ -310,12 +337,10 @@ namespace OniMoono.Host
             var saved = OniMoono.Engine.Platform.ScreenManagerPrefs.Saved(defaults);
             var (width, height, mode) = OniMoono.Engine.Platform.ScreenManagerPrefs.Start(saved, options.ScreenWidth, options.ScreenHeight, options.ScreenFullscreen, options.WindowMode);
             EngineLog.Engine($"window: opens {Size(width, height)} {mode} (from {(saved == defaults.Window ? "PlayerSettings" : "the saved window")}: {Size(saved.Width, saved.Height)} {saved.Mode})");
-            float renderScale = options.RenderScale ?? EffectiveOptions.DefaultRenderScale;
-            if (renderScale != 1f) EngineLog.Engine($"window: render scale {renderScale:0.##}");
             return new OniMoono.Desktop.WindowSettings(EngineConfig.ProductName, width, height, mode)
             {
                 IgnoreUserInput = options.Input.Any || options.Background, DebugContext = options.GlDebug, Monitor = options.Monitor, NoFocus = options.NoFocus,
-                ContextFreeWindow = OperatingSystem.IsWindows() && options.Dxgi != false, RenderScale = renderScale,
+                ContextFreeWindow = OperatingSystem.IsWindows() && options.Dxgi != false,
                 Position = OperatingSystem.IsMacOS() ? OniMoono.Engine.Platform.ScreenManagerPrefs.SavedPosition() : null,
             };
         }

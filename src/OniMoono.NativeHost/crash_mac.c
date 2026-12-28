@@ -79,6 +79,7 @@ extern char **environ;
 #define FRAMES_MOST 24
 #define HANG_RULE_MS 5000
 #define HANG_DUMPS_MOST CW_HANG_DUMPS_MOST   /* a session's, as on Windows */
+#define HANG_DUMPS_WRITTEN 1                 /* the ones a session writes, as on Windows (#222) */
 #define HANG_LATE_MS 10000                   /* an end this soon after an episode counts as during it */
 
 enum { SEEN_NONE, SEEN_SIGNAL };
@@ -123,6 +124,9 @@ typedef struct
     char version[64], game_build[32], language[16], gpu[128];
     volatile int mods;
     volatile int dialog_off;
+    /* A failure the game saw itself (moono_crash_failure): CW_FAIL_*, and why, in English. */
+    volatile int failure;
+    char failure_text[1024];
     uint32_t stack_length;
     unsigned char stack[STACK_COPY];
     char save_path[PATH_MOST];
@@ -144,6 +148,8 @@ typedef struct
 #else
     x86_thread_state64_t seen_state;
 #endif
+    /* What the main thread and the device thread are in (crash_common.h, Breadcrumbs.cs). */
+    crash_crumbs crumbs;
 } shared_t;
 
 /* ---- the launcher's values for the watcher -------------------------------------------------- */
@@ -1001,6 +1007,12 @@ EXPORT hang_slot_t *moono_crash_hang_slot(void)
     return shared && watched ? &shared->hang : NULL;
 }
 
+/* The breadcrumbs (crash_crumbs), for the player's Breadcrumbs; NULL without the watcher. */
+EXPORT crash_crumbs *moono_crash_crumbs(void)
+{
+    return shared && watched ? &shared->crumbs : NULL;
+}
+
 /* ---- the test hook (--test-native-crash) ---------------------------------------------------- */
 
 /* Release builds leave it out (MOONO_NO_TEST_HOOKS: scripts/release.sh, docs/DEVELOPMENT.md
@@ -1514,6 +1526,8 @@ static void *serve_dumps(void *pipes_p)
 static struct
 {
     int active, quiet, dumps;
+    int decided;                     /* the episode's dump is written or refused (HANG_HUNG) */
+    int in_load;                     /* a colony load was under way at one of its hung ticks */
     uint64_t first, last, ended;     /* ms: the episode's first and last hung ticks, its end */
     struct tm started;               /* local time, HANG_RULE_MS before the first hung tick */
     int32_t frame;
@@ -1523,9 +1537,49 @@ static struct
     char path[PATH_MOST + 64];
     uint64_t size;
     double paused;
+    char crumb[512];                 /* the main thread's breadcrumb at the last hung tick, or "" */
 } hang;
 
 static volatile int game_over;
+
+/* The main thread's breadcrumb as the watcher last looked (crumb_look, 4 times a second). */
+static crash_crumb_sample crumb_seen;
+
+static void crumb_look(void)
+{
+    crash_crumb_take(&crumb_seen, &shared->crumbs, shared->hang.frame, monotonic_ms());
+}
+
+/* "the main thread was in Type.Message for at least N ms (phase)" into `to`, or ""; "... when
+ * the game crashed (phase)" when `crashed`: the time would count on while the crashed process is
+ * held, and read as a stall. */
+static void crumb_text(char *to, uint32_t most, int crashed)
+{
+    crumb_look();
+    crash_out c = { to, 0, most };
+    to[0] = 0;
+    crash_put_main_crumb(&c, &shared->crumbs, &crumb_seen, crashed ? CRASH_CRUMB_CRASHED : monotonic_ms());
+}
+
+/* The breadcrumbs at the end, as on Windows (crash.c's crumb_record). */
+static void crumb_record(crash_out *o, int in_hang, int crashed)
+{
+    static char line[1024];
+    crash_out c = { line, 0, sizeof line };
+    char main[512];
+    main[0] = 0;
+    if (!in_hang) crumb_text(main, sizeof main, crashed);
+    if (main[0]) crash_put(&c, main);
+    if (shared->crumbs.device > 0)
+    {
+        if (main[0]) crash_put(&c, "; ");
+        crash_put_device_crumb(&c, &shared->crumbs);
+    }
+    if (!c.length) return;
+    crash_put(o, "[engine] native crash: breadcrumbs: ");
+    crash_put(o, line);
+    crash_put(o, "\n");
+}
 
 static int game_debugged(void)
 {
@@ -1558,7 +1612,7 @@ static void put_hang_where(crash_out *o)
     crash_put_dec(o, shared->main_tid);
     if (hang.frame >= 0) { crash_put(o, ", after frame "); crash_put_dec(o, (uint64_t)hang.frame); }
     else crash_put(o, ", before the first frame");
-    crash_put(o, ")");
+    crash_put(o, hang.in_load ? ") during a colony load" : ")");
 }
 
 static void put_hang_dump(crash_out *o, int with_path)
@@ -1583,6 +1637,8 @@ static void put_hang_dump(crash_out *o, int with_path)
     }
 }
 
+/* Once a second: a new episode's dump (during a colony load, once the load stops moving:
+ * crash_load_waits, as on Windows), or its end (the line for the game to log). */
 static void hang_tick(void)
 {
     uint64_t now = monotonic_ms();
@@ -1590,19 +1646,28 @@ static void hang_tick(void)
     {
         hang.quiet = 0;
         hang.last = now;
-        if (hang.active) return;
-        hang.active = 1;
-        hang.first = now;
-        hang.frame = shared->hang.frame;
-        hang.dump_at = 0;
-        hang.path[0] = 0;
-        hang.size = 0;
-        hang.paused = 0;
-        hang.no_dump = NULL;
-        time_t t = time(NULL) - HANG_RULE_MS / 1000;
-        localtime_r(&t, &hang.started);
+        crumb_text(hang.crumb, sizeof hang.crumb, 0);
+        if (!hang.active)
+        {
+            hang.active = 1;
+            hang.decided = 0;
+            hang.in_load = 0;
+            hang.first = now;
+            hang.frame = shared->hang.frame;
+            hang.dump_at = 0;
+            hang.path[0] = 0;
+            hang.size = 0;
+            hang.paused = 0;
+            hang.no_dump = NULL;
+            time_t t = time(NULL) - HANG_RULE_MS / 1000;
+            localtime_r(&t, &hang.started);
+        }
+        if (hang.decided) return;
+        if (shared->crumbs.load) hang.in_load = 1;
+        if (crash_load_waits(&shared->crumbs, &crumb_seen, now - (hang.first - HANG_RULE_MS), now)) return;
+        hang.decided = 1;
         if (!shared->dumps || shared->user_dumps) hang.no_dump = "--crash-dumps off";
-        else if (hang.dumps >= HANG_DUMPS_MOST) hang.no_dump = "3 already this session";
+        else if (hang.dumps >= HANG_DUMPS_WRITTEN) hang.no_dump = "one already this session";
         else
         {
             /* Normal even with --crash-dumps full: one with the heap is GBs in a colony, the game
@@ -1641,6 +1706,7 @@ static void hang_tick(void)
     {
         hang.active = 0;
         hang.ended = now;
+        if (!hang.decided) hang.no_dump = "the load went on";
         crash_out o = { shared->hang.line, 0, sizeof shared->hang.line };
         crash_put(&o, "hang: the game did not take macOS's events for ");
         crash_put_dec(&o, (hang.last + 500 - hang.first + HANG_RULE_MS) / 1000);
@@ -1648,7 +1714,8 @@ static void hang_tick(void)
         put_two(&o, (unsigned)hang.started.tm_hour); crash_put(&o, ":"); put_two(&o, (unsigned)hang.started.tm_min); crash_put(&o, ":"); put_two(&o, (unsigned)hang.started.tm_sec);
         if (hang.frame >= 0) { crash_put(&o, ", after frame "); crash_put_dec(&o, (uint64_t)hang.frame); }
         else crash_put(&o, ", before the first frame");
-        crash_put(&o, ")");
+        crash_put(&o, hang.in_load ? ") during a colony load" : ")");
+        if (hang.crumb[0]) { crash_put(&o, "; "); crash_put(&o, hang.crumb); }
         put_hang_dump(&o, 1);
         __sync_synchronize();
         shared->hang.state = HANG_RECOVERED;
@@ -1661,10 +1728,13 @@ static void *hang_watch(void *unused)
     (void)unused;
     /* Utility, not background: background QoS throttles the disk the hang dumps go to. */
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
-    while (!game_over)
+    /* The breadcrumbs looked at 4 times a second (crumb_look), the rest once a second. */
+    for (int tick = 0; !game_over; tick++)
     {
-        sleep(1);
-        if (!game_over) hang_tick();
+        usleep(250000);
+        if (game_over) break;
+        crumb_look();
+        if (tick % 4 == 3) hang_tick();
     }
     return NULL;
 }
@@ -1691,8 +1761,15 @@ static int hang_record(crash_out *o, uint64_t end)
         crash_put(o, " s before the end");
     }
     put_hang_where(o);
-    put_hang_dump(o, 0);
+    if (hang.active && !hang.decided) crash_put(o, "; no dump yet (the load was still going)");
+    else put_hang_dump(o, 0);
     crash_put(o, "\n");
+    if (hang.crumb[0])
+    {
+        crash_put(o, "[engine] native crash: hang: ");
+        crash_put(o, hang.crumb);
+        crash_put(o, "\n");
+    }
     if (!hang.dump_at) return 0;
     if (!crash_dump[0])
     {
@@ -1836,7 +1913,9 @@ static void drop_overlay(void)
     unsetenv("STEAM_DYLD_INSERT_LIBRARIES");
 }
 
-static void show_dialog(const char *exe, int status, int sig, int used_fault, int activate)
+/* The report in an unlinked file for the window's process; -1 when there is none. `failure`: the
+ * game's own report of one (moono_crash_failure), not a crash; else 0. */
+static int report_file(int status, int sig, int used_fault, int failure, int activate)
 {
     static cw_report r;
     memset(&r, 0, sizeof r);
@@ -1851,7 +1930,9 @@ static void show_dialog(const char *exe, int status, int sig, int used_fault, in
         if (!lang) lang = "";
     }
     r.language = cw_language_of(lang);
-    error_line(sig, used_fault, r.error, sizeof r.error);
+    r.failure = failure;
+    if (failure) take_field(r.error, sizeof r.error, shared->failure_text, sizeof shared->failure_text);
+    else error_line(sig, used_fault, r.error, sizeof r.error);
     if (!r.error[0] && sig == SIGKILL) snprintf(r.error, sizeof r.error, "SIGKILL: Force Quit of a game that did not answer macOS");
     r.exit_code = (uint32_t)status;
     take_field(r.version, sizeof r.version, shared->version, sizeof shared->version);
@@ -1882,14 +1963,50 @@ static void show_dialog(const char *exe, int status, int sig, int used_fault, in
     char name[PATH_MOST];
     snprintf(name, sizeof name, "%s/oni-moono-report-XXXXXX", tmp && tmp[0] ? tmp : "/tmp");
     int fd = mkstemp(name);
-    if (fd < 0) return;
+    if (fd < 0) return -1;
     unlink(name);
-    if (write(fd, &r, sizeof r) != (ssize_t)sizeof r || lseek(fd, 0, SEEK_SET) != 0) return;
+    if (write(fd, &r, sizeof r) != (ssize_t)sizeof r || lseek(fd, 0, SEEK_SET) != 0) { close(fd); return -1; }
+    return fd;
+}
+
+static void show_dialog(const char *exe, int status, int sig, int used_fault, int failure, int activate)
+{
+    int fd = report_file(status, sig, used_fault, failure, activate);
+    if (fd < 0) return;
     char number[16];
     snprintf(number, sizeof number, "%d", fd);
     drop_overlay();
     char *args[] = { (char *)exe, (char *)"--crash-window", number, NULL };
     execv(exe, args);
+}
+
+/* The window while the game runs on (moono_crash_failure), without the preloaded overlay. */
+static int spawn_dialog(int failure)
+{
+    static char exe[PATH_MAX];
+    uint32_t size = sizeof exe;
+    if (_NSGetExecutablePath(exe, &size) != 0) return 0;
+    int fd = report_file(0, 0, 0, failure, dialog_wanted(0, 0));
+    if (fd < 0) return 0;
+    char number[16];
+    snprintf(number, sizeof number, "%d", fd);
+    int started = crash_spawn_window(exe, number);
+    close(fd);
+    return started;
+}
+
+/* A failure the player saw itself (NativeCrashes.Failure). `kind`: crash_window.h's CW_FAIL_*;
+ * `text`: why, in English. A refused write leaves the game running, so its window opens now, a
+ * process of its own; the others end the process with its own exit code next, and the watcher then
+ * shows it. 0 when no window will show: the player tells it otherwise. */
+EXPORT int moono_crash_failure(int kind, const uint16_t *text)
+{
+    if (!shared || !shared->installed || !watched || !text || dialog_wanted(0, 0) < 0) return 0;
+    from_utf16(text, shared->failure_text, sizeof shared->failure_text);
+    __sync_synchronize();
+    if (kind == CW_FAIL_WRITE) return spawn_dialog(kind);
+    shared->failure = kind;
+    return 1;
 }
 
 static void watch(pid_t game, int pipe_read, int err_out, int ask_read, int answer_write, const char *exe, int argc, char **argv)
@@ -1931,7 +2048,13 @@ static void watch(pid_t game, int pipe_read, int err_out, int ask_read, int answ
     int code = sig ? 128 + sig : WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     __sync_synchronize();
     if (!shared->installed) _exit(code);
-    if (!sig && shared->clean && (shared->clean_code & 255) == code) _exit(code);
+    if (!sig && shared->clean && (shared->clean_code & 255) == code)
+    {
+        /* The player's own end: a window only for a failure it reports. */
+        int failure = shared->failure, show = failure ? dialog_wanted(0, 0) : -1;
+        if (show >= 0) show_dialog(exe_copy, code, 0, 0, failure, show);
+        _exit(code);
+    }
     if (reading)
         for (int i = 0; i < 200 && !reader_done; i++) usleep(10000);
     pthread_mutex_lock(&dump_lock);   /* a dump being written is done */
@@ -1983,6 +2106,9 @@ static void watch(pid_t game, int pipe_read, int err_out, int ask_read, int answ
     else if (have_report && sig && sig != SIGKILL) crash_report_put_stack(&o, 0);
     if (runtime.length) crash_put(&o, runtime.text);
     int hang_dumped = hang_record(&o, end);
+    /* A crash, not a kill or an exit: the breadcrumb without its time (crumb_text). */
+    int crashed = used_fault || runtime.length || (sig && (is_fault(sig) || sig == SIGABRT));
+    crumb_record(&o, hang_dumped || hang.active || (hang.ended && end - hang.ended <= HANG_LATE_MS), crashed);
     crash_put(&o, "[engine] native crash: the process ended with ");
     if (sig)
     {
@@ -2050,6 +2176,6 @@ static void watch(pid_t game, int pipe_read, int err_out, int ask_read, int answ
         close(log);
     }
     int activate = dialog_wanted(sig, hang_dumped);
-    if (activate >= 0) show_dialog(exe_copy, code, sig, used_fault, activate);
+    if (activate >= 0) show_dialog(exe_copy, code, sig, used_fault, 0, activate);
     _exit(code);
 }

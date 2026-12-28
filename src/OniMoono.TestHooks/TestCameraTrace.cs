@@ -8,11 +8,16 @@ namespace OniMoono.TestHooks
 {
     /// ONI_TEST_CAMERA_TRACE=PATH (scripts/smooth-camera-pans.sh, scripts/camera-smoothness.py):
     /// the smooth camera's display thread appends a line per picture to PATH
-    /// (async_camera_metrics.h), and the game logs at the end of each frame, just after its
-    /// present, where the world camera was for that frame: `camera trace: G TIME X Y SIZE HEIGHT`
+    /// (async_camera_metrics.h), and the game logs at the end of each frame (its presenter thread
+    /// may present it a frame or two later), where the world camera was for that frame: `camera trace: G TIME X Y SIZE HEIGHT`
     /// (Stopwatch seconds, the display thread's clock; the view's center and half height in world
     /// units; the picture's height in pixels), after one `camera trace: refresh HZ` line. With the
-    /// smooth camera off, these are the pictures the screen shows.
+    /// smooth camera off, these are the pictures the screen shows. The engine adds
+    /// `camera trace: U` for each pan button a frame lands on (AsyncCamera.ShownAfterGrab; `U-`
+    /// when it lands on none, and why) and `camera trace: M` for each trajectory a frame hands over
+    /// (`g` the game's, `p` the presenter's: frame, time, frame time, its law's and the
+    /// trajectory's, start, pose, keys) and `camera trace: T` for each camera target the game set
+    /// (SetTargetPos: the frame's time, the target and its size).
     internal static class TestCameraTrace
     {
         public static readonly string? Path = Environment.GetEnvironmentVariable("ONI_TEST_CAMERA_TRACE") is { Length: > 0 } p ? p : null;

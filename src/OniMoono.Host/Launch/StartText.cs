@@ -24,9 +24,11 @@ namespace OniMoono.Host.Launch
             ChooseBox = "CHOOSE_BOX", ChooseDialog = "CHOOSE_DIALOG",
             WriteDenied = "WRITE_DENIED", WriteDeniedBlocked = "WRITE_DENIED_CFA", WriteDeniedReadOnly = "WRITE_DENIED_READ_ONLY",
             WriteDeniedOther = "WRITE_DENIED_OTHER", WriteDeniedStays = "WRITE_DENIED_STAYS", GameFilesMissing = "GAME_FILES_MISSING", NoGraphics = "NO_GRAPHICS",
-            SandboxFailed = "SANDBOX_FAILED", SandboxRunning = "SANDBOX_RUNNING", SandboxNoPermissions = "SANDBOX_NO_PERMISSIONS",
+            SandboxFailed = "SANDBOX_FAILED", SandboxNoAccess = "SANDBOX_NO_ACCESS", SandboxRunning = "SANDBOX_RUNNING", SandboxNoPermissions = "SANDBOX_NO_PERMISSIONS",
             SandboxUnreadable = "SANDBOX_UNREADABLE", SandboxLinkOutside = "SANDBOX_LINK_OUTSIDE", GameFilesUnreadable = "GAME_FILES_UNREADABLE",
-            EpicRestart = "EPIC_RESTART";
+            GameFileDamaged = "GAME_FILE_DAMAGED", GameFileInUse = "GAME_FILE_IN_USE", OwnFileBlocked = "OWN_FILE_BLOCKED", OwnFileDamaged = "OWN_FILE_DAMAGED",
+            EpicRestart = "EPIC_RESTART", DataFolderMissing = "DATA_FOLDER_MISSING", DataFolderUnreadable = "DATA_FOLDER_UNREADABLE",
+            DataFolderOldVersion = "DATA_FOLDER_OLD_VERSION", DataFolderNoVersion = "DATA_FOLDER_NO_VERSION";
 
         /// Each string's name (the key's last part), English and where it shows. `{0}`, `{1}`:
         /// what the message puts there.
@@ -89,22 +91,44 @@ namespace OniMoono.Host.Launch
                 "Denied: {1}\n\n" +
                 "Their permissions don't let Moono read them, or an antivirus blocks them. Check both, then start Moono again.",
                 "Message box before the game starts when files of the game exist but can't be read (their permissions, an antivirus); {0}: the game's folder, {1}: the files"),
+            (GameFileDamaged,
+                "The game's file {1} looks damaged or modified, and Moono can't load it. The game's folder:\n{0}\n\n" +
+                "To restore it, in your Steam Library right-click Oxygen Not Included → Properties → Installed Files → Verify integrity of game files. " +
+                "If you have the game from Epic, reinstall it. Then start Moono again.",
+                "Message box before the game starts when a game assembly is not a valid .NET file (damaged on disk, or changed by a tool); {0}: the game's folder, {1}: the file. The steps name Steam's menus and buttons as Steam shows them in the language"),
+            (GameFileInUse,
+                "Moono couldn't read the game's file {1}: another program is using it. The game's folder:\n{0}\n\n" +
+                "Steam may be updating or verifying the game, or an antivirus may be scanning it. Wait until that is done, then start Moono again.",
+                "Message box before the game starts when a game file stays locked by another program for 10 seconds (Steam updating or verifying the game, an antivirus scan); {0}: the game's folder, {1}: the file"),
+            (OwnFileBlocked,
+                "Moono couldn't open one of its own files, although it is there:\n{0}\n\n" +
+                "Your antivirus or other security software most likely blocks it. Add Moono's folder to its exclusions:\n{1}\n\n" +
+                "Then start Moono again.",
+                "Message box before the game starts when a file in Moono's own folder is there but can't be opened (an antivirus blocks it); {0}: the file, {1}: Moono's folder. Exclusions as Windows Security names them in the language"),
+            (OwnFileDamaged,
+                "One of Moono's own files is damaged:\n{0}\n\n" +
+                "It doesn't match the file Moono installed. This can happen when the computer stops while Moono installs an update. " +
+                "To repair it, delete this folder, then start the game again:\n{1}",
+                "Message box before the game starts when a file of an installed Moono version doesn't match the release (written incompletely, as when the computer stops during an install); {0}: the file, {1}: the version's folder"),
             (NoGraphics,
-                "Moono couldn't start the game's graphics. Each renderer failed:\n{0}\n\n" +
+                "Moono startup failed with a graphics error. Each renderer failed:\n{0}\n\n" +
                 "Check that your graphics driver is installed and working. After a driver update, restart the computer.\n\n" +
                 "The log has more:\n{1}",
                 "Message box (Windows) or dialog (Linux, macOS) when no renderer could start and the game quits; {0}: each renderer and why it failed, one per line, in English; {1}: the log's path"),
             (SandboxFailed,
-                "Moono couldn't start the game in its sandbox:\n{0}\n\n" +
-                "Turn the sandbox off and start the game without it?\n\n(Yes: the game starts outside the sandbox, which stays off until you turn it on again in the Moono launcher. No: the game doesn't start.)",
-                "Question with Yes and No when the sandbox (the Moono launcher's Sandbox page) could not be set up; {0}: what failed, in English, or SANDBOX_NO_PERMISSIONS or SANDBOX_UNREADABLE"),
+                "Moono couldn't start in sandbox:\n{0}\n\n" +
+                "To play without the sandbox, turn it off in the Moono launcher.",
+                "Message box when the sandbox (the Moono launcher's Sandbox page) could not be set up; {0}: what failed, in English, or SANDBOX_NO_ACCESS, SANDBOX_NO_PERMISSIONS or SANDBOX_UNREADABLE"),
+            (SandboxNoAccess,
+                "Windows didn't let Moono change the permissions of {0}.",
+                "What failed, in SANDBOX_FAILED's message, when the player's Windows account may not change the permissions of a folder the sandbox needs (the saves', the game's); {0}: the folder"),
             (SandboxNoPermissions,
                 "{0} is on a drive with the {1} file system, which doesn't support Windows permissions, so the sandbox can't be used with it. To use the sandbox, move it to an NTFS drive.",
-                "What failed, in SANDBOX_FAILED's question, when a folder the sandbox needs (the game's, Moono's, the saves') is on a drive without permissions; {0}: the folder, {1}: the drive's file system (exFAT, FAT32)"),
+                "What failed, in SANDBOX_FAILED's message, when a folder the sandbox needs (the game's, Moono's, the saves') is on a drive without permissions; {0}: the folder, {1}: the drive's file system (exFAT, FAT32)"),
             (SandboxUnreadable,
                 "{0} can't be shared with the sandbox: its permissions don't follow those of its folder, and Windows didn't let Moono change them. " +
                 "To use the sandbox, reset the permissions of {1} and everything in it (in a Command Prompt run as administrator: icacls \"{1}\" /reset /t).",
-                "What failed, in SANDBOX_FAILED's question, when a file in the game's folder (or Moono's) doesn't take the folder's permissions (inheritance turned off) and Moono may not change its own; {0}: the file, {1}: the folder. icacls … /reset /t is a command, not translated"),
+                "What failed, in SANDBOX_FAILED's message, when a file in the game's folder (or Moono's) doesn't take the folder's permissions (inheritance turned off) and Moono may not change its own; {0}: the file, {1}: the folder. icacls … /reset /t is a command, not translated"),
             (SandboxLinkOutside,
                 "The game couldn't open:\n{0}\n\n" +
                 "It is a link to {1}, outside the game's folder. Moono's sandbox follows such a link only when it finds it as the game starts. Start the game again to have it followed.",
@@ -115,13 +139,30 @@ namespace OniMoono.Host.Launch
             (EpicRestart,
                 "Please restart the game.",
                 "Message box when the game closes for a restart (a mod change, a Moono update) and was started by Epic's tools, so Moono can't start it again itself: the player starts it again"),
+            (DataFolderMissing,
+                "The game data folder {0} isn't there. Connect its drive, or choose another folder on the Moono launcher's System page.",
+                "Message box when the game data folder chosen in the launcher is missing (its drive unplugged), so the game doesn't start with an empty one; {0}: the folder"),
+            (DataFolderUnreadable,
+                "Moono can't read its record of the game data folder, {0} ({1}), so it doesn't know where your saves are. Choose the game data folder on the Moono launcher's System page.",
+                "Message box when the launcher's record of the game data folder can't be read (a damaged file), so the game doesn't start with the default folder; {0}: the record's path, {1}: the error, in English"),
+            (DataFolderOldVersion,
+                "Moono {0} is older than the game data folder setting and would not use {1}. Moono {2} plays instead. Set the game data folder back to Default to use {0}.",
+                "Message box once when the Moono version chosen (pinned) predates the launcher's game data folder, so a newer installed one plays; {0}: the version chosen, {1}: the folder, {2}: the version that plays"),
+            (DataFolderNoVersion,
+                "Moono {0}, the version for this game update, is older than the game data folder setting and would not use {1}, so the game doesn't start. Switch the game back to its current update in Steam, set the game data folder back to Default on the Moono launcher's System page, then switch again.",
+                "Message box when every installed Moono version for the game's update predates the launcher's game data folder (the game was switched to an older update); {0}: the version, {1}: the folder"),
         ];
 
         /// key → text of the chosen language (Use); none: English.
         static IReadOnlyDictionary<string, string>? translated;
 
         /// The language for every later Text: a .po's strings (PlayerLanguage.Choice.Strings).
-        public static void Use(IReadOnlyDictionary<string, string>? strings) => translated = strings;
+        public static void Use(PlayerLanguage.Choice? language) =>
+            (translated, Code) = (language?.Strings, language == null ? "" : language.Code.Length > 0 ? language.Code : "en");
+
+        /// That language's code, for the crash window before the game gives its own; empty before
+        /// one is chosen (the window then takes the system's).
+        public static string Code { get; private set; } = "";
 
         /// The string `name` in the chosen language, `args` in its placeholders.
         public static string Text(string name, params object[] args) => Text(translated, name, args);

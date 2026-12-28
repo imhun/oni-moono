@@ -75,6 +75,7 @@ namespace OniMoono.Desktop.Gl
         [Native("IDXGIAdapter1")] public static readonly Guid IIDAdapter1 = IDXGIAdapter1.IID;
         [Native("IDXGIAdapter3")] public static readonly Guid IIDAdapter3 = IDXGIAdapter3.IID;
         [Native("IDXGISwapChain2")] public static readonly Guid IIDSwapChain2 = IDXGISwapChain2.IID;
+        [Native("IDXGISwapChainMedia")] public static readonly Guid IIDSwapChainMedia = IDXGISwapChainMedia.IID;
         [Native("ID3D11Texture2D")] public static readonly Guid IIDTexture2D = ID3D11Texture2D.IID;
         [Native("IDXGIResource1")] public static readonly Guid IIDResource1 = IDXGIResource1.IID;
         [Native("IDXGIKeyedMutex")] public static readonly Guid IIDKeyedMutex = IDXGIKeyedMutex.IID;
@@ -104,6 +105,18 @@ namespace OniMoono.Desktop.Gl
         public struct LargeInteger
         {
             public long QuadPart;
+        }
+
+        /// DXGI_FRAME_STATISTICS_MEDIA (dxgi1_3.h): the latest present that reached the screen,
+        /// its refresh and how DXGI presented it (the camera trace of the launcher's pictures).
+        [Native("DXGI_FRAME_STATISTICS_MEDIA", Header = "dxgi1_3.h")]
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FrameStatisticsMedia
+        {
+            public uint PresentCount, PresentRefreshCount, SyncRefreshCount;
+            public LargeInteger SyncQPCTime, SyncGPUTime;
+            [As("DXGI_FRAME_PRESENTATION_MODE")] public uint CompositionMode;
+            public uint ApprovedPresentDuration;
         }
 
         /// DXGI_RATIONAL (dxgicommon.h).
@@ -172,7 +185,7 @@ namespace OniMoono.Desktop.Gl
             {
                 get
                 {
-                    fixed (char* p = Description) return new string(p, 0, 128).TrimEnd('\0');
+                    fixed (char* p = Description) return Terminated(new ReadOnlySpan<char>(p, 128));
                 }
             }
         }
@@ -189,9 +202,17 @@ namespace OniMoono.Desktop.Gl
             {
                 get
                 {
-                    fixed (char* p = DeviceName) return new string(p, 0, 32).TrimEnd('\0');
+                    fixed (char* p = DeviceName) return Terminated(new ReadOnlySpan<char>(p, 32));
                 }
             }
+        }
+
+        /// A fixed-size WCHAR field's string: up to its first NUL. Wine leaves what was in the
+        /// buffer after the terminator (crashes#50), so trimming trailing NULs is not enough.
+        internal static string Terminated(ReadOnlySpan<char> field)
+        {
+            int end = field.IndexOf('\0');
+            return new string(end < 0 ? field : field[..end]);
         }
 
         /// DISPLAYCONFIG_PATH_INFO (72 bytes): the source's adapter and id, the target's refresh rate.
@@ -322,6 +343,10 @@ namespace OniMoono.Desktop.Gl
         public static int GetContainingOutput(void* swapChain, void** output)
             => ((IDXGISwapChain*)swapChain)->lpVtbl->GetContainingOutput((IDXGISwapChain*)swapChain, (IDXGIOutput**)output);
         public static int GetDesc1(void* swapChain, SwapChainDesc1* desc) => ((IDXGISwapChain1*)swapChain)->lpVtbl->GetDesc1((IDXGISwapChain1*)swapChain, desc);
+        public static int GetLastPresentCount(void* swapChain, uint* count)
+            => ((IDXGISwapChain*)swapChain)->lpVtbl->GetLastPresentCount((IDXGISwapChain*)swapChain, count);
+        public static int GetFrameStatisticsMedia(void* media, FrameStatisticsMedia* stats)
+            => ((IDXGISwapChainMedia*)media)->lpVtbl->GetFrameStatisticsMedia((IDXGISwapChainMedia*)media, stats);
         public static int SetMaximumFrameLatency(void* swapChain2, uint latency)
             => ((IDXGISwapChain2*)swapChain2)->lpVtbl->SetMaximumFrameLatency((IDXGISwapChain2*)swapChain2, latency);
         public static IntPtr GetFrameLatencyWaitableObject(void* swapChain2)

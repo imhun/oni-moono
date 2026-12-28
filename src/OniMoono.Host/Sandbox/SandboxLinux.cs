@@ -36,7 +36,11 @@ namespace OniMoono.Host.Sandbox
                 ? Path.Combine(Path.GetFullPath(runHome), "local", "share")
                 : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
 
-        sealed class SetupFailed(string message) : Exception(message);
+        sealed class SetupFailed(string message, bool unexpected = true) : Exception(message)
+        {
+            /// No cause the player can fix (a link, a kernel without Landlock): the crash window, for a report.
+            public bool Unexpected => unexpected;
+        }
         static bool started;
 
         /// Null: go on in this process (no sandbox); else the exit code of the game it ran.
@@ -94,25 +98,11 @@ namespace OniMoono.Host.Sandbox
                 foreach (var line in lines) Console.Error.WriteLine(line);
                 Console.Error.WriteLine("sandbox: " + failure.Message);
                 AppendToLog(c.LogPath, lines.Append($"sandbox: could not be set up: {failure.Message}").Select(c.Scrub));
-                bool off = dialog.Ask(StartText.TextWithEnglish(StartText.SandboxFailed, [failure.Message]) + ModsChanged(localData, c.PersistentDataPath, c.GameDir), warning: true, test: false) == true;
-                if (!off) return 2;
-                policy.Level = SandboxLevel.Off;
-                WritePolicy(policy, policyPath);
-                c.Settings.Sandbox = null;
-                try { c.Settings.Write(c.SettingsPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                LaunchStep.Log.Add($"sandbox: off (it could not be set up and the player turned it off: {failure.Message})");
-                return null;
+                // Never a start without it: the player turns it off in the launcher.
+                if (failure.Unexpected && NativeCrashes.SandboxFailure(c, failure.Message)) return 2;
+                dialog.Tell(StartText.TextWithEnglish(StartText.SandboxFailed, [failure.Message]), error: true, test: false);
+                return 2;
             }
-        }
-
-        /// What sandboxed runs changed in the mods folder that will run without the sandbox, for a
-        /// question that lowers the level (ModsManifest.Question), each logged to `log` (the
-        /// start's log by default).
-        static string ModsChanged(string localData, string persistentDataPath, string gameDir, List<string>? log = null)
-        {
-            var workshop = Path.GetFullPath(Path.Combine(gameDir, "..", "..", "workshop", "content", "457140"));
-            return ModsManifest.Question(localData, Path.Combine(Path.GetFullPath(persistentDataPath), "mods"),
-                rel => Directory.Exists(workshop) ? Path.Combine(workshop, rel) : null, log ?? LaunchStep.Log);
         }
 
         static void WritePolicy(SandboxPolicy policy, string path)
@@ -168,7 +158,7 @@ namespace OniMoono.Host.Sandbox
         static int Launch(LaunchContext c, SandboxPolicy policy, SandboxLevel level, string localData, List<string> lines, bool quiet)
         {
             var o = c.Options;
-            if (Unsupported(out int abi) is { } unsupported) throw new SetupFailed(unsupported);
+            if (Unsupported(out int abi) is { } unsupported) throw new SetupFailed(unsupported, unexpected: false);
             // One game in the sandbox at a time (a lock beside the policy, which the game can't reach).
             var folder = SandboxPolicy.FolderIn(localData);
             Directory.CreateDirectory(folder);
@@ -209,7 +199,12 @@ namespace OniMoono.Host.Sandbox
             Directory.CreateDirectory(gameFolder);
             // The folder shared for writing is never a link: one could have been made to point
             // the sandbox's writes at another folder of the user's.
-            if (new DirectoryInfo(gameFolder).LinkTarget != null) throw new SetupFailed($"{gameFolder} is a link, and the sandbox shares no folder through one");
+            if (new DirectoryInfo(gameFolder).LinkTarget != null) throw new SetupFailed($"{gameFolder} is a link, and the sandbox shares no folder through one", unexpected: false);
+            // The launcher's Game data folder, when it isn't the default: shared for writing too,
+            // never through a link.
+            string? dataFolder = c.GameData != null ? Path.GetFullPath(c.GameData) : null;
+            if (dataFolder != null && new DirectoryInfo(dataFolder).LinkTarget != null) throw new SetupFailed($"{dataFolder} is a link, and the sandbox shares no folder through one", unexpected: false);
+            string dataRoot = dataFolder ?? gameFolder;
             string? workshop = Path.GetFullPath(Path.Combine(gameDir, "..", "..", "workshop", "content", "457140"));
             if (!Directory.Exists(workshop)) workshop = null;
             // The game's cache and temporary files: its own, beside the policy's folder (never in it).
@@ -226,9 +221,10 @@ namespace OniMoono.Host.Sandbox
 
             var extra = new List<(string, bool, string)>();
             if (o.RunHome != null && !RunHomeLeftOut()) extra.Add((Path.GetFullPath(o.RunHome), true, "the test run's run home"));
+            if (dataFolder != null) extra.Add((dataFolder, true, "the game's data folder (the launcher's Game data folder)"));
             // Links in the game's folder out of it (saves moved to another drive): their targets,
             // found again at each start (SandboxLinks; the game can't make a link).
-            var links = SandboxLinks.Find(new SandboxLinks.Inputs([gameFolder], IgnoreCase: false, SandboxLinks.RealPath));
+            var links = SandboxLinks.Find(new SandboxLinks.Inputs(dataFolder != null ? [gameFolder, dataFolder] : [gameFolder], IgnoreCase: false, SandboxLinks.RealPath));
             lines.AddRange(SandboxLinks.Lines(links));
             foreach (var target in SandboxLinks.Grants(links, ignoreCase: false)) extra.Add((target, true, "a link in the game's folder"));
             foreach (var (name, path) in o.NativeOverrides)
@@ -247,6 +243,12 @@ namespace OniMoono.Host.Sandbox
                 planEnv, policy.Folders, extra, p => File.Exists(p) || Directory.Exists(p), folderPath => LinuxPrograms.FirstIn(folderPath),
                 SandboxLinuxPlan.Resolvers(resolv), DotnetRoot(playerDir), InputDevices.Controllers(), soundPath,
                 Own: [Path.Combine(localData, "oni-moono"), playerDir]));
+            // `--log`'s file, which can be anywhere: that file alone (NamedLog).
+            if (NamedLog.ToShare(o.LogPath, plan.Writable, ignoreCase: false) is { } namedLog && !namedLog.Contains('\n'))
+            {
+                plan.Rules.Add("rw " + namedLog);
+                plan.Log.Add($"sandbox: read and write {namedLog} (the log named with --log)");
+            }
             // The system's files /etc links elsewhere (pressure-vessel's ld.so.cache, without
             // which the C library finds none of the runtime's libraries; the time zone).
             foreach (var file in new[] { "/etc/ld.so.cache", "/etc/localtime", "/etc/resolv.conf", "/etc/machine-id", "/etc/hosts", "/etc/nsswitch.conf" })
@@ -279,14 +281,14 @@ namespace OniMoono.Host.Sandbox
                 OpenPage = url => Opener(url),
                 FolderOpener = "the file manager",
                 // The game's refused paths in its folder (WriteDenied): the game starts no dialog program.
-                GameFolder = gameFolder,
+                GameFolder = dataRoot,
                 Links = SandboxLinks.ByLink(links),
                 Tell = message =>
                 {
                     Console.Error.WriteLine(message);
                     return new DesktopDialog().Tell(message, error: true, test: false);
                 },
-                Folders = new FolderOpening(new[] { gameFolder, gameDir, workshop }.OfType<string>(), [gameFolder]) { Open = (folderPath, _, root) => OpenFolder(folderPath, root) },
+                Folders = new FolderOpening(new[] { gameFolder, dataFolder, gameDir, workshop }.OfType<string>(), new[] { gameFolder, dataFolder }.OfType<string>()) { Open = (folderPath, _, root) => OpenFolder(folderPath, root) },
             };
             if (Environment.GetEnvironmentVariable("ONI_MOONO_SANDBOX_NO_OPEN") == "1")
             {
@@ -301,7 +303,7 @@ namespace OniMoono.Host.Sandbox
             Steam.SteamBroker? steam = null;
             if (Environment.GetEnvironmentVariable("ONI_MOONO_SANDBOX_NO_STEAM") == "1") lines.Add("sandbox: Steam left out (ONI_MOONO_SANDBOX_NO_STEAM=1); the game runs without Steam");
             else steam = Steam.SteamBroker.Start(o.NativeOverrides, policy, level, c.DataDir, workshop, plan.Writable.ToArray(), plan.Readable.ToArray(),
-                Path.Combine(SandboxPolicy.FolderIn(localData), "steam-downloads"), lines, launcherLog);
+                Path.Combine(SandboxPolicy.FolderIn(localData), "steam-downloads"), lines, launcherLog, gameArguments: o.GameArguments);
             using var steamBroker = steam;
             using var present = notPresenting == null
                 ? new SandboxPresentServer(o.NoFocus, line => { lock (launcherLog) if (launcherLog.Count < 500) launcherLog.Add(line); })
@@ -339,9 +341,9 @@ namespace OniMoono.Host.Sandbox
 
             var handover = new SandboxChild.Handover(brokerPath, gameDir, Path.Combine(home, "Documents"), home, gameFolder, "",
                 BlockLog.PathIn(localData), playerDir, OniMoono.Host.Install.VersionedStart.UpdatesFrom, SandboxLevels.Name(level),
-                GitHubVersion: OniMoono.Host.Install.VersionedStart.GitHubVersion);
+                GitHubVersion: OniMoono.Host.Install.VersionedStart.GitHubVersion, GameData: dataFolder);
             // The mods folder as this start finds it (ModsManifest), and Moono's loader mod's copy.
-            var modsFolder = Path.Combine(gameFolder, "mods");
+            var modsFolder = Path.Combine(dataRoot, "mods");
             var manifestPath = ModsManifest.PathIn(localData);
             var (lastStart, _) = ModsManifest.Read(manifestPath);
             lines.AddRange(LoaderCopy.Check(modsFolder, workshop, lastStart));

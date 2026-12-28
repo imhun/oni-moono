@@ -10,8 +10,9 @@ using static OniMoono.Desktop.Metal.ObjC;
 
 namespace OniMoono.Desktop.Metal
 {
-    /// The device thread's encoding. One command buffer per frame; within it, render passes and
-    /// blit passes in the order the work was recorded. A render pass starts at the first draw
+    /// The device thread's encoding. One command buffer per frame (more for a frame past
+    /// MetalEncoderBudget's passes); within it, render passes and blit passes in the order the
+    /// work was recorded. A render pass starts at the first draw
     /// after its target is set (or a clear asked for: a clear before the pass's first draw is
     /// its load action, one after its draws ends the pass and starts it again with clear load
     /// actions); every pass stores, and a pass started again loads, so a target drawn in parts
@@ -143,6 +144,7 @@ namespace OniMoono.Desktop.Metal
         /// asks again (CommandBuffer) until one comes, and work recorded meanwhile is left out.
         void NewCommandBuffer()
         {
+            Breadcrumbs.Device(DeviceCrumbs.MetalCommandBuffer);
             commandBuffer = Retain(Created(Send(queue, S.commandBuffer), MetalRefusals.CommandBuffer, false, () => "commandBuffer"));
             encodingSerial++;
         }
@@ -153,6 +155,31 @@ namespace OniMoono.Desktop.Metal
         {
             if (commandBuffer == 0) NewCommandBuffer();
             return commandBuffer;
+        }
+
+        /// Passes in the command buffer being encoded, at most MetalEncoderBudget.Limit each.
+        readonly MetalEncoderBudget encoderBudget = new(MetalEncoderBudget.DefaultLimit);
+        bool budgetSplitLogged;
+
+        /// The command buffer a new pass (render or blit encoder) goes into, with no encoder
+        /// open: once the one being encoded holds the budget's passes it is committed, as a
+        /// readback commits it, and the pass starts the next one (MetalEncoderBudget). 0 while the
+        /// queue gives none.
+        nint PassBuffer()
+        {
+            if (encoderBudget.Full && commandBuffer != 0)
+            {
+                Commit(wait: false);
+                encoderBudget.Committed(full: true);
+                if (!budgetSplitLogged)
+                {
+                    budgetSplitLogged = true;
+                    EngineLog.Engine($"metal: a frame's command buffer reached {encoderBudget.Limit} passes; committed, its next passes go into another");
+                }
+            }
+            var buffer = CommandBuffer();
+            if (buffer != 0) encoderBudget.Started();
+            return buffer;
         }
 
         /// Ends the open encoder, if any.
@@ -214,8 +241,9 @@ namespace OniMoono.Desktop.Metal
         {
             if (blitEncoder != 0) return blitEncoder;
             if (renderEncoder != 0) EndRenderPass();
-            var buffer = CommandBuffer();
+            var buffer = PassBuffer();
             if (buffer == 0) return 0;
+            Breadcrumbs.Device(DeviceCrumbs.MetalBlitEncoder);
             blitEncoder = Send(buffer, S.blitCommandEncoder);
             blits++;
             return blitEncoder;
@@ -241,10 +269,12 @@ namespace OniMoono.Desktop.Metal
             if (uploadsEncoder != 0) return uploadsEncoder;
             if (uploadsBuffer == 0)
             {
+                Breadcrumbs.Device(DeviceCrumbs.MetalCommandBuffer);
                 uploadsBuffer = Retain(Created(Send(queue, S.commandBuffer), MetalRefusals.CommandBuffer, false, () => "commandBuffer, for uploads"));
                 // None: the upload goes at this point of the frame.
                 if (uploadsBuffer == 0) return BlitEncoder();
             }
+            Breadcrumbs.Device(DeviceCrumbs.MetalBlitEncoder);
             uploadsEncoder = Send(uploadsBuffer, S.blitCommandEncoder);
             blits++;
             return uploadsEncoder;
@@ -256,9 +286,11 @@ namespace OniMoono.Desktop.Metal
             if (uploadsBuffer == 0) return;
             if (uploadsEncoder != 0) Call(uploadsEncoder, S.endEncoding);
             uploadsEncoder = 0;
+            Breadcrumbs.Device(DeviceCrumbs.MetalUploadsCommit);
             Call(uploadsBuffer, S.commit);
             if (wait)
             {
+                Breadcrumbs.Device(DeviceCrumbs.MetalWait);
                 Call(uploadsBuffer, S.waitUntilCompleted);
                 CheckCompleted(uploadsBuffer);
                 ObjC.Release(ref uploadsBuffer);
@@ -284,11 +316,14 @@ namespace OniMoono.Desktop.Metal
             EndEncoder();
             CommitUploads(wait);
             long started = presenting ? MetalTimings.Start() : 0;
+            Breadcrumbs.Device(DeviceCrumbs.MetalCommit);
             Call(commandBuffer, S.commit);
+            encoderBudget.Committed();
             MetalTimings.Add(ref MetalTimings.CommitCalls, started);
             long committed = encodingSerial;
             if (wait)
             {
+                Breadcrumbs.Device(DeviceCrumbs.MetalWait);
                 Call(commandBuffer, S.waitUntilCompleted);
                 CheckCompleted(commandBuffer);
                 ObjC.Release(ref commandBuffer);
@@ -302,6 +337,7 @@ namespace OniMoono.Desktop.Metal
                 {
                     var (oldest, serial, frame) = inFlight.Dequeue();
                     long waited = presenting ? MetalTimings.Start() : 0;
+                    Breadcrumbs.Device(DeviceCrumbs.MetalWait);
                     Call(oldest, S.waitUntilCompleted);
                     MetalTimings.Add(ref MetalTimings.InFlightWait, waited);
                     CheckCompleted(oldest);
@@ -320,7 +356,11 @@ namespace OniMoono.Desktop.Metal
             while (inFlight.Count > 0)
             {
                 var (c, _, _) = inFlight.Dequeue();
-                if (inFlight.Count == 0) Call(c, S.waitUntilCompleted);
+                if (inFlight.Count == 0)
+                {
+                    Breadcrumbs.Device(DeviceCrumbs.MetalWait);
+                    Call(c, S.waitUntilCompleted);
+                }
                 CheckCompleted(c);
                 ObjC.Release(ref c);
             }
@@ -364,7 +404,7 @@ namespace OniMoono.Desktop.Metal
             bool attached = depthTexture != 0;
             for (int i = 0; i < colorCount; i++) attached |= colorTextures[i] != 0;
             if (!attached && colorCount > 0) return 0;
-            var buffer = CommandBuffer();
+            var buffer = PassBuffer();
             if (buffer == 0) return 0;
             long started = MetalTimings.Start();
             var rpd = Send(Class("MTLRenderPassDescriptor"), S.renderPassDescriptor);
@@ -407,6 +447,7 @@ namespace OniMoono.Desktop.Metal
                 Call(rpd, S.setRenderTargetWidth, renderWidth);
                 Call(rpd, S.setRenderTargetHeight, renderHeight);
             }
+            Breadcrumbs.Device(DeviceCrumbs.MetalRenderEncoder);
             renderEncoder = Created(Send(buffer, S.renderCommandEncoderWithDescriptor, rpd), MetalRefusals.RenderPass, false, () => $"renderCommandEncoderWithDescriptor, {lastTarget.Label}");
             if (renderEncoder == 0) return 0;
             traffic.Started(colorBytes, clearColor, resolveBytes, depthTexture, depthTexture == 0 ? 0 : pixels * MetalFormats.DepthBytes(depthFormat), clearDepth, samples > 1);
@@ -850,15 +891,15 @@ namespace OniMoono.Desktop.Metal
             Drew(program);
         }
 
-        void ExecuteImmediate(ProgramInputs recorded, ImmediatePrimitive primitive, float[] data, int count, int[] indices)
+        void ExecuteImmediate(ProgramInputs recorded, ImmediatePrimitive primitive, float[] data, int at, bool compact, int count, int[] indices)
         {
             long started = MetalTimings.Start();
-            ExecuteImmediateNow(recorded, primitive, data, count, indices);
+            ExecuteImmediateNow(recorded, primitive, data, at, compact, count, indices);
             MetalTimings.Add(ref MetalTimings.Draws, started);
             MetalTimings.Add(ref MetalTimings.Immediate, started);
         }
 
-        void ExecuteImmediateNow(ProgramInputs recorded, ImmediatePrimitive primitive, float[] data, int count, int[] indices)
+        void ExecuteImmediateNow(ProgramInputs recorded, ImmediatePrimitive primitive, float[] data, int at, bool compact, int count, int[] indices)
         {
             if (lost != null || recorded.Program.Mtl is not { } program || program.Refused != null || ViewportEmpty || ScissorEmpty) return;
             var textures = Textures(recorded, program);
@@ -870,8 +911,8 @@ namespace OniMoono.Desktop.Metal
             if (encoder == 0) return;
             // The vertices and indices staged before anything is bound: without either
             // (MetalRefusals) the draw is left out.
-            var bytes = MemoryMarshal.AsBytes(data.AsSpan());
-            var (vertices, vertexOffset, vertexBytes, ownVertices) = staging.Take(bytes.Length, encodingSerial);
+            int floats = count * ImmediateVertex.Floats;
+            var (vertices, vertexOffset, vertexBytes, ownVertices) = staging.Take((long)floats * 4, encodingSerial);
             if (vertices == 0) return;
             var ib = indices != null ? MemoryMarshal.AsBytes(indices.AsSpan()) : default;
             var (indexBuffer, indexOffset, indexBytes, ownIndices) = indices != null ? staging.Take(ib.Length, encodingSerial) : default;
@@ -881,7 +922,7 @@ namespace OniMoono.Desktop.Metal
                 if (ownIndices) ObjC.Release(ref indexBuffer);
                 return;
             }
-            bytes.CopyTo(new Span<byte>((byte*)vertexBytes, bytes.Length));
+            ImmediateVertex.CopyFull(data.AsSpan(at), compact, count, new Span<float>((void*)vertexBytes, floats));
             VertexBuffer(encoder, vertices, vertexOffset, ImmediateSlot);
             VertexBuffer(encoder, constants, 0, ConstantSlot);
             if (indices != null)
@@ -1360,6 +1401,7 @@ namespace OniMoono.Desktop.Metal
         float[] ReadNow(DeviceTexture device, bool autoMips, bool screenRows, int x, int y, int w, int h)
         {
             long started = MetalTimings.Start();
+            Breadcrumbs.Device(DeviceCrumbs.MetalReadback);
             try
             {
                 return ReadNowTimed(device, autoMips, screenRows, x, y, w, h);

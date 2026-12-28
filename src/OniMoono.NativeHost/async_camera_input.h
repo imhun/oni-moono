@@ -30,6 +30,7 @@ typedef struct {
     int pans;            /* it changed them */
     float zoom;          /* signed wheel delta in notches, +/-1 for a zoom key */
     float u, v;          /* the pointer, 0..1 from the left and the bottom (NAN: unknown) */
+    int generation;      /* world the pan button gripped */
     int button, grab;    /* a pan button (GLFW's 1 right, 2 middle): +1 down, -1 up */
     float x, y, viewHeight; /* world point gripped on down, before the render-row adjustment */
 } SteerEvent;
@@ -52,14 +53,14 @@ typedef struct {
 /* What the steer reads of a frame and changes in it. */
 typedef struct {
     CameraTrajectory path;
-    int width, height, dragButton, releaseSequence, renderHeight;
+    int width, height, dragButton, releaseSequence, renderHeight, generation;
     float anchorX, anchorY;
     unsigned char keysWithoutFocus, cameraKeys;
     unsigned short inputSequence;
 } SteerFrame;
 
 /* The view shown, for a pan button's grip. */
-typedef struct { float left, bottom, width, height; } SteerArea;
+typedef struct { float left, bottom, width, height; int generation; } SteerArea;
 
 static inline void camera_steer_init(CameraSteer *s)
 {
@@ -232,6 +233,7 @@ static inline int camera_steer_button(CameraSteer *s, int button, int action, do
     SteerEvent e;
     memset(&e, 0, sizeof e);
     e.number = *numbered; e.time = time; e.u = s->pointerU; e.v = s->pointerV;
+    e.generation = view.generation;
     if (action == 1) {
         if (s->grabButton != 0 || !(view.width > 0 && view.height > 0) ||
             !(s->pointerU >= 0 && s->pointerU <= 1 && s->pointerV >= 0 && s->pointerV <= 1)) return 0;
@@ -260,22 +262,41 @@ static inline CameraTrajectory camera_law_rebase(const CameraTrajectory *p, doub
     double whole = floor(frames);
     int n = (int)(whole < CAMERA_LAW_MAX_FRAMES ? whole : CAMERA_LAW_MAX_FRAMES);
     float t = frames >= CAMERA_LAW_MAX_FRAMES ? 0 : (float)(frames - n);
-    CameraLawState s = camera_law_begin(p);
-    for (int i = 1; i <= n; i++) camera_law_step(p, &s, i <= p->driveFrames);
-    CameraLawState a = s;
-    if (t > 0) camera_law_step(p, &s, n + 1 <= p->driveFrames);
+    CameraLawSpan w;
+    camera_law_span(p, n, &w);
+    CameraLawState a = w.a, s = w.b;
     CameraTrajectory q = *p;
     q.start = time;
-    q.from.x = a.x + (s.x - a.x) * t;
-    q.from.y = a.y + (s.y - a.y) * t;
-    q.from.size = a.size + (s.size - a.size) * t;
+    CameraPose from = { a.x, a.y, a.size }, free = from, line = from;
+    if (t > 0) from = camera_law_curve(p, &w, t, &free, &line);
+    q.from = from;
+    /* The curve goes on at the speed shown there (camera_law_between). */
+    q.velocity = camera_law_velocity(p, &w, t);
+    q.hasVelocity = 1;
     q.smoothDt = a.smooth + (s.smooth - a.smooth) * t;
-    q.panX = a.panX + (s.panX - a.panX) * t;
-    q.panY = a.panY + (s.panY - a.panY) * t;
+    /* The pan left as the straight line has it, less the curve's lead on that line: the view
+     * comes to rest where the steps do. */
+    q.panX = a.panX + (s.panX - a.panX) * t + (line.x - free.x);
+    q.panY = a.panY + (s.panY - a.panY) * t + (line.y - free.y);
     q.flight = (t > 0 ? s.flight : a.flight) ? 1.f : 0.f;
     double left = p->driveFrames - n - t;
     q.driveFrames = (float)(left > 0 ? left : 0);
     return q;
+}
+
+/* CameraTrajectory.Releasing: the keys let go while they drive end the drive at the end of the
+ * step under way, which the display has partly shown; 0 when there is no drive to end, or for a
+ * wall-clock pan's steps, which move by the time held: the game lands where the view was at the
+ * release, and the release rebases there. */
+static inline int camera_law_releasing(const CameraTrajectory *p, double time, float *through)
+{
+    if (!(p->frameTime > 0) || !(p->driveFrames > 0) || (p->driveX == 0 && p->driveY == 0) || !(time > p->start)) return 0;
+    if (camera_law_wall_clock_steps(p)) return 0;
+    double frames = (time - p->start) / p->frameTime;
+    if (!(frames < CAMERA_LAW_MAX_FRAMES)) return 0;
+    double n = floor(frames) + 1;
+    *through = (float)(n < p->driveFrames ? n : p->driveFrames);
+    return 1;
 }
 
 static inline void camera_steer_settle(CameraTrajectory *q, int height)
@@ -292,6 +313,8 @@ static inline void camera_steer_grip(CameraTrajectory *p, float x, float y, floa
     p->from.x = x - p->anchorX * p->from.size;
     p->from.y = y - p->anchorY * p->from.size;
     p->from = camera_law_constrain(p, p->from);
+    /* Another point under the cursor: the speed shown zoomed about the old one. */
+    p->hasVelocity = 0;
 }
 
 /* The frame with the events it did not take applied to its trajectory, from each one's time
@@ -312,7 +335,7 @@ static inline int camera_steer_apply(CameraSteer *s, const SteerFrame *f, SteerF
     int grab = -1, released = 0;
     float grabX = f->anchorX, grabY = f->anchorY;
     if ((s->eventCount == 0 && (f->dragButton == 0 || s->grabButton == 0)) || !(p.frameTime > 0) || f->height < 1) return 0;
-    int held = f->dragButton != 0, gripped = held;
+    int gripped = f->dragButton != 0;
     /* The frame owns a down it has taken, including any correction at the
      * world bounds. Match the display's bottom pixel row (PointerPixels). */
     float row = f->renderHeight > 0 ? 1.f / f->renderHeight : 0;
@@ -321,6 +344,7 @@ static inline int camera_steer_apply(CameraSteer *s, const SteerFrame *f, SteerF
     float turns = 0;
     for (int i = 0; i < s->eventCount; i++) {
         const SteerEvent *e = &s->events[i];
+        if (e->grab && e->generation != f->generation) continue;
         if (keys && e->grab > 0 && !gripped) {
             /* CameraController: panning drops the key pan and what it had left. */
             p = camera_law_rebase(&p, e->time);
@@ -341,13 +365,21 @@ static inline int camera_steer_apply(CameraSteer *s, const SteerFrame *f, SteerF
             camera_steer_settle(&p, f->height);
             gripped = 0;
             changed = 1;
-            grab = 0; grabX = grabY = 0; released = held;
+            /* Even a down and up between game frames must end the display's hold. */
+            grab = 0; grabX = grabY = 0; released = 1;
             continue;
         }
         if (!gripped && keys && e->pans) {
-            p = camera_law_rebase(&p, e->time);
-            p.driveX = (float)e->driveX; p.driveY = (float)e->driveY;
-            p.driveFrames = e->driveX == 0 && e->driveY == 0 ? 0 : INFINITY;
+            float through;
+            if (e->driveX == 0 && e->driveY == 0 && camera_law_releasing(&p, e->time, &through)) {
+                /* The drive's steps stay wall-clock (camera_law_step). */
+                if (isinf(p.driveFrames)) p.wallClock = 1;
+                p.driveFrames = through;
+            } else {
+                p = camera_law_rebase(&p, e->time);
+                p.driveX = (float)e->driveX; p.driveY = (float)e->driveY;
+                p.driveFrames = e->driveX == 0 && e->driveY == 0 ? 0 : INFINITY;
+            }
             camera_steer_settle(&p, f->height);
             changed = 1;
         }
@@ -361,6 +393,8 @@ static inline int camera_steer_apply(CameraSteer *s, const SteerFrame *f, SteerF
             float size = now > 0 ? fmaxf(target / s->zoomFactor, s->minSize) : now < 0 ? fminf(target * s->zoomFactor, s->maxSize) : target;
             float ax = isfinite(e->u) ? (e->u - .5f) * 2 * aspect : 0, ay = isfinite(e->v) ? (e->v - .5f) * 2 : 0;
             p = camera_law_rebase(&p, e->time);
+            /* Another point under the cursor: the speed shown zoomed about the old one. */
+            if (ax != p.anchorX || ay != p.anchorY) p.hasVelocity = 0;
             p.to.size = size; p.flight = 0; p.zoomRate = s->zoomSpeed; p.anchorX = ax; p.anchorY = ay;
             camera_steer_settle(&p, f->height);
             changed = 1;
@@ -397,6 +431,7 @@ typedef struct {
     unsigned short taken;
     double lastPoll;
     int heldKeys[STEER_MOST_KEYS], heldKeyCount; /* GLFW's keys held, by the source */
+    int heldAs[STEER_MOST_KEYS];                 /* Unity's KeyCode each went down as: it goes up as the same */
     int heldButtons;
     long long sourced, steered, raced, dropped;
 } CameraInput;
@@ -457,10 +492,15 @@ static inline int camera_input_key(CameraInput *in, int glfw, int unity, int dow
     int action;
     if (down) {
         action = at >= 0 ? 2 : 1;
-        if (at < 0 && in->heldKeyCount < STEER_MOST_KEYS) in->heldKeys[in->heldKeyCount++] = glfw;
+        if (at < 0 && in->heldKeyCount < STEER_MOST_KEYS) {
+            in->heldAs[in->heldKeyCount] = unity;
+            in->heldKeys[in->heldKeyCount++] = glfw;
+        }
     } else {
         if (at < 0) return 0;
+        unity = in->heldAs[at];
         in->heldKeys[at] = in->heldKeys[--in->heldKeyCount];
+        in->heldAs[at] = in->heldAs[in->heldKeyCount];
         action = 0;
     }
     int already = camera_input_ahead(in, INPUT_KEY, glfw, action);
@@ -534,6 +574,34 @@ static inline int camera_input_match(CameraInput *in, int kind, int code, int ac
         in->ahead[in->aheadCount++] = p;
     }
     *time = now;
+    return 0;
+}
+
+/* A game-frame poll can see a view already moved by the very drag it is
+ * taking. Return the original world grip and release pointer with the time.
+ * The steer keeps these events until the frame acknowledges their numbers.
+ * No extra queue, and only pan buttons need the lookup. CameraInput.Grab. */
+typedef struct {
+    double time;
+    int generation;
+    float x, y, viewHeight, u, v;
+} CameraGrab;
+
+static inline int camera_input_match_grab(CameraInput *in, int button, int action, double now, CameraGrab *out)
+{
+    memset(out, 0, sizeof *out);
+    if (!camera_input_match(in, INPUT_BUTTON, button, action, now, &out->time)) return 0;
+    for (int i = in->steer.eventCount - 1; i >= 0; --i) {
+        const SteerEvent *e = &in->steer.events[i];
+        if (e->number != in->taken || e->button != button || e->grab != (action ? 1 : -1) || e->time != out->time) continue;
+        out->generation = e->generation;
+        out->x = e->x;
+        out->y = e->y;
+        out->viewHeight = e->viewHeight;
+        out->u = e->u;
+        out->v = e->v;
+        return 1;
+    }
     return 0;
 }
 

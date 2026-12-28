@@ -1,10 +1,9 @@
 using System.Collections.Generic;
 using System;
-using Brutal.OpenGlApi;
 using OniMoono.Engine.Rendering;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
-using N = Brutal.OpenGlApi.OpenGl.Native;
+using N = OniMoono.Desktop.Gl.GlNative;
 using static OniMoono.Desktop.Gl.GlConst;
 
 namespace OniMoono.Desktop.Gl
@@ -64,11 +63,11 @@ namespace OniMoono.Desktop.Gl
         /// The texture name's video memory, estimated from its formats and sizes (diagnostics).
         public long Bytes;
 
-        /// The texels last uploaded, for a texture re-uploaded into unchanged storage
-        /// (GlTextures.UploadChanged): the next upload sends only the rows that differ.
-        public byte[] UploadedTexels;
+        /// The rows last uploaded (UploadedRows), for a texture re-uploaded into unchanged
+        /// storage (GlTextures.UploadChanged): the next upload sends only the rows that differ.
+        public ulong[] UploadedRows;
 
-        /// The storage has had an upload that kept no copy of its texels: the next keeps one.
+        /// The storage has had an upload whose rows were not kept: the next one's are.
         public bool KeepNextUpload;
 
         /// Multi-target framebuffers this texture is attached to (GlDevice.ForgetFramebuffers).
@@ -622,10 +621,10 @@ namespace OniMoono.Desktop.Gl
             {
                 g.DeleteName();
                 g.NewName(target);
-                // The texels kept for UploadChanged belong to the old texture: compared with the
+                // The rows kept for UploadChanged belong to the old texture: compared with the
                 // next upload into the new one (the same byte count in another shape or format,
                 // 256x128 after 128x256), they would hide rows that changed.
-                g.UploadedTexels = null;
+                g.UploadedRows = null;
                 g.KeepNextUpload = false;
             }
             GlBindings.BindTexture(target, g.Id);
@@ -661,7 +660,7 @@ namespace OniMoono.Desktop.Gl
             if (!sameStorage)
             {
                 Storage2D(g, t.Format, f, t.Width, t.Height, levels);
-                // This upload fills new storage: the next one into it keeps a copy.
+                // This upload fills new storage: the rows of the next one into it are kept.
                 g.KeepNextUpload = true;
             }
             var memory = t.Memory;
@@ -723,9 +722,6 @@ namespace OniMoono.Desktop.Gl
         static void DecodedSubImage2D(TextureFormat format, GlFormat f, byte* p, long length, int m, int w, int h)
             => Texels(format, f, p, length, w, h, d => N.glTexSubImage2D(TexTarget2D, m, 0, 0, w, h, f.Format, f.Type, (void*)d));
 
-        /// Largest texture whose last upload is kept to compare with the next.
-        const long UploadedTexelsLimit = 4 << 20;
-
         static readonly bool VerifyPartialUploads = Environment.GetEnvironmentVariable("ONI_VERIFY_PARTIAL_UPLOADS") == "1";
         static long partialVerified, partialWrong;
 
@@ -733,36 +729,34 @@ namespace OniMoono.Desktop.Gl
         /// previous upload, or none: the game re-applies its animation batches' data textures every
         /// frame, mostly unchanged (2minnow: half of the 256x256 ones identical, about 2% of the
         /// others' rows changed). One level, uploaded as stored; the first re-upload into unchanged
-        /// storage keeps a copy of the texels and returns false (a full upload).
+        /// storage keeps its rows' hashes and returns false (a full upload).
         static bool UploadChanged(TexelUpload t, DeviceTexture g, GlFormat f, int levels)
         {
             long length = t.MipSize(0);
-            if (levels != 1 || f.Compressed || f.Decompress || length > UploadedTexelsLimit || length % t.Height != 0) return false;
+            if (levels != 1 || f.Compressed || f.Decompress || length > UploadedRows.Limit || length % t.Height != 0) return false;
             var now = new ReadOnlySpan<byte>(t.Memory.Pointer + t.Base, (int)length);
-            var before = g.UploadedTexels;
-            if (before == null || before.Length != length)
+            var before = g.UploadedRows;
+            if (before == null || before.Length != t.Height)
             {
-                // The first upload into the storage keeps no copy: most textures are uploaded
-                // once (a view's first sight of thousands of animation batches' data, made ahead
-                // of use: 230 MB of copies in one frame), and one uploaded again keeps it then.
+                // The first upload into the storage keeps nothing: most textures are uploaded
+                // once (a view's first sight of thousands of animation batches' data, 230 MB in
+                // one frame), and one uploaded again keeps its rows then.
                 if (!g.KeepNextUpload)
                 {
                     g.KeepNextUpload = true;
                     return false;
                 }
                 long copying = GlBatchProfile.Enabled ? GlTimings.Now : 0;
-                g.UploadedTexels = now.ToArray();
-                if (GlBatchProfile.Enabled) GlBatchProfile.Add("  copy kept for partial uploads", GlTimings.Now - copying, length);
+                g.UploadedRows = UploadedRows.Of(now, t.Height);
+                if (GlBatchProfile.Enabled) GlBatchProfile.Add("  rows kept for partial uploads", GlTimings.Now - copying, length);
                 return false;
             }
-            int rowBytes = (int)(length / t.Height), first = 0, last = t.Height - 1;
-            while (first < t.Height && now.Slice(first * rowBytes, rowBytes).SequenceEqual(before.AsSpan(first * rowBytes, rowBytes))) first++;
-            if (first < t.Height)
+            if (UploadedRows.Changed(now, before, out int first, out int last))
             {
-                while (now.Slice(last * rowBytes, rowBytes).SequenceEqual(before.AsSpan(last * rowBytes, rowBytes))) last--;
+                int rowBytes = (int)(length / t.Height);
                 int rows = last - first + 1;
                 N.glTexSubImage2D(TexTarget2D, 0, 0, first, t.Width, rows, f.Format, f.Type, t.Memory.Pointer + t.Base + (long)first * rowBytes);
-                now.Slice(first * rowBytes, rows * rowBytes).CopyTo(before.AsSpan(first * rowBytes));
+                UploadedRows.Keep(now, before, first, last);
                 Uploads++;
                 UploadBytes += (long)rows * rowBytes;
             }
@@ -976,9 +970,9 @@ namespace OniMoono.Desktop.Gl
                 g.MultisampleFramebuffer = GlApi.GenFramebuffer();
                 GlApi.BindFramebuffer(Framebuffer, g.MultisampleFramebuffer);
                 g.MultisampleColor = GlApi.GenRenderbuffer();
-                N.glBindRenderbuffer(Renderbuffer, new GlRenderbuffer(g.MultisampleColor));
+                N.glBindRenderbuffer(Renderbuffer, g.MultisampleColor);
                 N.glRenderbufferStorageMultisample(Renderbuffer, samples, internalFormat, rt.Width, rt.Height);
-                N.glFramebufferRenderbuffer(Framebuffer, ColorAttachment0, Renderbuffer, new GlRenderbuffer(g.MultisampleColor));
+                N.glFramebufferRenderbuffer(Framebuffer, ColorAttachment0, Renderbuffer, g.MultisampleColor);
                 if (rt.DepthBits > 0) AttachDepth(g, depthFormat, samples, rt);
                 CheckFramebuffer(rt, name);
                 ClearNewSurfaces(false, rt.DepthBits > 0);
@@ -1011,9 +1005,9 @@ namespace OniMoono.Desktop.Gl
         static void AttachDepth(DeviceTexture g, uint format, int samples, RenderShape rt)
         {
             g.DepthRenderbuffer = GlApi.GenRenderbuffer();
-            N.glBindRenderbuffer(Renderbuffer, new GlRenderbuffer(g.DepthRenderbuffer));
+            N.glBindRenderbuffer(Renderbuffer, g.DepthRenderbuffer);
             N.glRenderbufferStorageMultisample(Renderbuffer, samples, format, rt.Width, rt.Height);
-            N.glFramebufferRenderbuffer(Framebuffer, format == DepthComponent16 ? DepthAttachment : DepthStencilAttachment, Renderbuffer, new GlRenderbuffer(g.DepthRenderbuffer));
+            N.glFramebufferRenderbuffer(Framebuffer, format == DepthComponent16 ? DepthAttachment : DepthStencilAttachment, Renderbuffer, g.DepthRenderbuffer);
         }
 
         /// The largest sample count up to `requested` that both formats support (depthFormat 0:
@@ -1051,13 +1045,13 @@ namespace OniMoono.Desktop.Gl
             uint mask = 0;
             if (!depthOnly)
             {
-                N.glColorMask(true, true, true, true);
+                N.glColorMask(1, 1, 1, 1);
                 N.glClearColor(0f, 0f, 0f, 0f);
                 mask |= ColorBufferBit;
             }
             if (depthOnly || hasDepth)
             {
-                N.glDepthMask(true);
+                N.glDepthMask(1);
                 N.glStencilMask(0xFF);
                 N.glClearDepth(1.0);
                 N.glClearStencil(0);
@@ -1071,7 +1065,7 @@ namespace OniMoono.Desktop.Gl
 
         static void CheckFramebuffer(RenderShape rt, string name)
         {
-            var status = N.glCheckFramebufferStatus(Framebuffer).Id;
+            var status = N.glCheckFramebufferStatus(Framebuffer);
             if (status != FramebufferComplete)
                 throw new InvalidOperationException($"Render texture '{name}' ({rt.Width}x{rt.Height} {rt.ColorFormat}, depth {rt.DepthBits}): framebuffer incomplete (0x{status:X}).");
         }

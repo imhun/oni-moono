@@ -209,6 +209,11 @@ The choice needs the game's build and the versions' `mod_info.yaml`, which the p
 5. Otherwise it plays, holding `player\<version>\.in-use` open, and prunes: the current version,
    one previous (the newest other version for the game's build) and a pinned one stay, and
    nothing held open is removed. Each version is about 100 MB.
+6. Once the launcher or the game's main menu shows, the version has started and the previous one
+   is deleted too. A pinned version and the newest for the game's build stay.
+   On Windows the start that installs an update leaves it: that version's own process waits for the
+   new one to end, so its files are in use, and the next start deletes it. A version's folder is
+   renamed before it is deleted, so it goes whole or stays whole.
 
 The entry point updates itself from the chosen version:
 
@@ -287,7 +292,10 @@ consent. There is no question in setup.
   of `Main`, before the game's files are read, and the GitHub install's player logs
   "install: forwarded from the release's player in …" in Player.log. Any other extracted copy plays
   its own version, and a moved or deleted folder drops out, since its path starts nothing.
-  `--no-forward` plays the folder's own version.
+  `--no-forward` plays the folder's own version. So does a folder holding a newer release than
+  any the GitHub install has: a newer release downloaded by hand, its setup run over setup's
+  folder. Player.log says "this folder forwards to the GitHub install, but its Moono … is newer";
+  its next **Update** copies it into the GitHub install, and forwarding resumes.
 - **Linux's applications menu.** setup.sh's entry starts the GitHub install's entry point once
   one exists: the first press rewrites an entry that started the player it was pressed in, and
   setup.sh writes it so from then on.
@@ -368,7 +376,7 @@ hour (`state\github.json`, which also keeps each tag's `moono-release.json`).
 (GitHub installs only), open the versions dialog; the launcher has the same before the
 game ([LAUNCHER.md](LAUNCHER.md#versions)):
 
-- Installed versions and the releases of the update check's list that have
+- Installed versions, the one playing, and the releases of the update check's list that have
   `moono-release.json`, newest first. It starts nearly empty and fills as releases ship.
 - Each row, styled as the Load screen's save rows: the version (it is a date already) and the
   tags `latest`, `playing` and `pinned`. Rows are dark, lighter on hover, and the selected one
@@ -382,14 +390,17 @@ game ([LAUNCHER.md](LAUNCHER.md#versions)):
 - Pinned with a newer release out, the badge shows; its **Update** unpins and updates.
 - `--use-version X` keeps its meaning: it pins an installed version, or `latest`, and never
   downloads.
+- While the launcher's game data folder isn't the default, a version older than that setting is
+  grayed and can't be used ([Versions older than the game data folder](#versions-older-than-the-game-data-folder)).
 
 The updater checks every request itself, not the game: the version must be a strict release name,
 installed or a release whose `moono-release.json` it fetched from that tag, and for this game build
 (the highest `minimumSupportedBuild` at or below the game's among the versions it knows).
 
 **Disk use.** A start keeps the current version, one previous and a pinned one; with a pin also
-the newest for the build, so **Back to latest** needs no download. That is at most 4 versions of
-about 100 MB. Nothing held open is removed, and a pruned version can be downloaded again by delta.
+the newest for the build, so **Back to latest** needs no download. Once the launcher or the main
+menu shows, the previous one is deleted: one version of about 100 MB stays, or up to three with a
+pin. Nothing held open is removed, and a pruned version can be downloaded again by delta.
 
 ### In the sandbox
 
@@ -405,7 +416,8 @@ restarts through App.Restart ([SANDBOX.md](SANDBOX.md#the-github-updater)).
 the changed entry, a 200 to a range falls back to the whole zip, a hash mismatch installs nothing,
 a redirect to another host and a bad tag are refused, Latest not newer and a release for another
 game build install nothing; the keep set; the install from a release folder; the progress of each
-step, with the size known, not yet known, after an expired link, and the sizes shown),
+step, with the size known, not yet known, after an expired link, and the sizes shown; a
+forwarding folder with a newer release plays itself; the versions rows),
 `InstallTests.GitHubStartReadsNoSource`, `test_setup_scripts.py`, and the e2e specs
 `github-update` and `github-update-progress` (a slow local server: the bar mid-download).
 
@@ -447,7 +459,7 @@ Windows.
 
 ## macOS
 
-Apple Silicon only (osx-arm64; BRUTAL has no x86_64 natives for macOS), macOS 15 or later; Intel
+Apple Silicon only (osx-arm64), macOS 15 or later; Intel
 Macs are not supported (no universal or osx-x64 build). A release asset beside the Windows and Linux
 archives: release.yml builds it on a macos-latest runner (build.yml's macOS job), attests it and
 checks it as the others. `.github/workflows/macos-package.yml` builds and tests the same archive on
@@ -463,7 +475,7 @@ manifest (`scripts/release.sh`, `MOONO_PLATFORMS=macos`; `scripts/check-macos-ar
 oni-moono/
   setup.sh  README.md  NOTICE.txt
   player/   OniMoono (Moono's own executable, arm64), Restarter (a script),
-            OniMoono.dll and the rest of the self-contained player, BRUTAL's dylibs
+            OniMoono.dll and the rest of the self-contained player, our native libraries
             OniMoono.app/Contents/  Info.plist, MacOS/OniMoono, MacOS/Restarter,
                                     _CodeSignature/CodeResources
 ```
@@ -482,7 +494,7 @@ it is; a copy that loses the executable bits gets them back as the player's own 
 `ONI_MOONO_MAC_BUNDLE=off` runs without it (no Game Mode).
 
 Every Mach-O file in it is arm64 and signed: OniMoono (`scripts/build-native-host-mac.sh`,
-clang's linker signature) and BRUTAL's dylibs ad-hoc, the .NET runtime's by Microsoft. OniMoono
+clang's linker signature) and our native libraries ad-hoc, the .NET runtime's by Microsoft. OniMoono
 is the native host with its crash watcher (`host_linux.c`'s macOS branches, `crash_mac.c`), with
 SDL 3 and SDL3_ttf beside it for the crash window, so the archive is built on a Mac. A zip,
 written by Python: no AppleDouble `._` files or extended attributes. Each entry records its Unix
@@ -683,6 +695,53 @@ nothing, and says so (`VersionedStart`, `VersionedInstall.SourceNeedsBuild`;
   U60-only item they install the U60 version beside their own (about 105 MB on Windows, unused
   until the game updates), keep playing the U59 version, and say nothing. They update with a
   U59 release's setup.
+
+## Versions older than the game data folder
+
+v2026.12.15.02 is the last release without the launcher's
+[game data folder](LAUNCHER.md#the-game-data-folder) setting (#210). A version reads the setting
+when it is newer than v2026.12.15.02 (`DataFolderGate.LastWithout`). Versions are compared as the
+updater orders them (`VersionedInstall.CompareVersions`): by their numbers, a missing one counting
+as 0. A development build is named by its commit's date alone (`scripts/release-version.sh`), so
+one dated 2026.12.15 counts as older and one dated 2026.12.16 or later as newer. The running
+version is always allowed, whatever its name.
+
+An older version uses the default folder whatever is recorded, and its sandbox grants that
+folder. While the recorded folder isn't the default (`DataFolderGate`):
+
+- **At start** (`VersionedStart`, Workshop and GitHub installs): a chosen older version doesn't
+  play. For a pinned one (`--use-version`, the versions dialogs), the newest installed version for
+  the game's build that is newer plays instead. The pin stays, and a message says so once per
+  version: "Moono 2026.12.15.02 is older than the game data folder setting and would not use …
+  Moono 2026.12.20.01 plays instead. Set the game data folder back to Default to use
+  2026.12.15.02." When no installed version for the game's build is newer (the game switched to
+  an older update in Steam), the game doesn't start, and the message says how to get back.
+- **Kept versions** stay on disk as before ([Disk use](#other-versions)), so Default brings a
+  pinned one back.
+- **The updater** (`UpdaterService`) refuses Use this version, Back to latest and Update to an
+  older version, by its version, before its archive is downloaded. The failure says "Set the game
+  data folder back to Default to use this version."
+- **A version switched to before the folder was set** (the launcher's Versions, then the System
+  page, then Play) doesn't start: Play starts the running version, and the next start falls back
+  as above.
+- **The versions dialogs** gray an older version, installed or not, with "needs the Default game
+  data folder", and the launcher's shows the sentence above its notes.
+- **The Workshop install** has no rollback, and a version older than the installed one is never
+  installed from the item ([Where updates come from](#where-updates-come-from)). Only
+  `--use-version` reaches an older kept version there, and the start refuses it as above.
+
+Back to Default, nothing is refused.
+
+**What this can't cover.** A version older than the setting has none of these checks. Started
+from its own folder (an extracted release, setup's install), from another install on the same
+machine, or as an install's current version from before the folder moved, it uses the default
+folder. Move the game data folder back to Default before going back to such a version by hand
+([game-data-folder](tweaks/game-data-folder.md#older-moono-versions)).
+
+**Tests:** `InstallTests.VersionsNewerThanTheLastReleaseWithoutItSupportTheDataFolder` and
+`ACustomDataFolderKeepsOlderVersionsFromStarting`,
+`GitHubUpdaterTests.ACustomDataFolderRefusesVersionsOlderThanTheSetting`, and
+`check-launcher.sh`'s Versions with a custom folder.
 
 ## What the installer verifies
 

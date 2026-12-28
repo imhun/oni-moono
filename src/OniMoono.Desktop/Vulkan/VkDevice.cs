@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using Brutal.GlfwApi;
-using Brutal.VulkanApi;
-using Brutal.VulkanApi.Vma;
+using static OniMoono.Desktop.Glfw;
+using static OniMoono.Desktop.Vulkan.Vk;
 using OniMoono.Desktop.Gl;
 using OniMoono.Engine;
 using OniMoono.Engine.Rendering;
@@ -115,11 +114,16 @@ namespace OniMoono.Desktop.Vulkan
                 // PROTOTYPE (Gl.RemotePresent, Linux): the launcher presents; the game has no surface.
                 if (!(OperatingSystem.IsLinux() && Gl.RemotePresent.On))
                 {
-                    if (Glfw.CreateWindowSurface(vk.Instance.Handle.VkHandle, platform.Window, out ulong rawSurface) != 0)
+                    VkSurfaceKHR made;
+                    if (glfwCreateWindowSurface(vk.Instance.Handle, platform.Window.Handle, null, &made) != VkResult.Success)
                         throw new VulkanUnavailableException("no Vulkan surface for the window");
-                    surface = new VkSurfaceKHR((nint)rawSurface);
+                    surface = made;
                 }
                 FillCaps();
+                // Before any program is built: the probe edits the Duplicants' programs and checks
+                // them against the device's per-stage limits (VkPrograms.HumanProbe).
+                var limits = vk.Limits;
+                HumanAtlases.Decide(true, null, shader => VkPrograms.HumanProbe(shader, limits));
                 frames = new VkFrames(vk);
                 programs = new VkPrograms(vk);
                 pipelines = new VkPipelines(vk);
@@ -158,12 +162,12 @@ namespace OniMoono.Desktop.Vulkan
         {
             var p = vk.Properties;
             caps.Name = vk.DeviceName;
-            caps.VendorNumber = p.VendorID;
-            caps.Device = p.DeviceID;
+            caps.VendorNumber = (int)p.VendorID;
+            caps.Device = (int)p.DeviceID;
             caps.Vendor = p.VendorID switch { 0x10DE => "NVIDIA Corporation", 0x1002 => "ATI Technologies Inc.", 0x8086 => "Intel", 0x10005 => "Mesa", _ => $"0x{p.VendorID:X4}" };
             caps.VersionString = vk.DriverInfo;
-            caps.MaxTexture = p.Limits.MaxImageDimension2D;
-            caps.MaxTargets = Math.Min(8, p.Limits.MaxColorAttachments);
+            caps.MaxTexture = (int)p.Limits.MaxImageDimension2D;
+            caps.MaxTargets = (int)Math.Min(8, p.Limits.MaxColorAttachments);
             caps.Bc = vk.TextureCompressionBC;
             var features = new Dictionary<VkFormat, VkFormatFeatureFlags>();
             caps.Features = f =>
@@ -177,7 +181,7 @@ namespace OniMoono.Desktop.Vulkan
             var memory = vk.Physical.GetMemoryProperties();
             long deviceLocal = 0;
             for (int i = 0; i < memory.MemoryHeapCount; i++)
-                if ((memory.MemoryHeaps[i].Flags & VkMemoryHeapFlags.DeviceLocalBit) != 0) deviceLocal = Math.Max(deviceLocal, (long)memory.MemoryHeaps[i].Size.Value);
+                if ((memory.MemoryHeaps[i].Flags & VkMemoryHeapFlags.DeviceLocalBit) != 0) deviceLocal = Math.Max(deviceLocal, (long)memory.MemoryHeaps[i].Size);
             caps.MemoryMB = (int)(deviceLocal >> 20);
             // The heaps and the types in each, which tell where the game's textures can go when
             // the device runs out of memory (#114).
@@ -187,14 +191,14 @@ namespace OniMoono.Desktop.Vulkan
                 var types = new List<string>();
                 for (int t = 0; t < memory.MemoryTypeCount; t++)
                     if (memory.MemoryTypes[t].HeapIndex == i) types.Add($"{t} ({memory.MemoryTypes[t].PropertyFlags})");
-                heaps.Append(i == 0 ? "" : "; ").Append($"heap {i} {(long)memory.MemoryHeaps[i].Size.Value / 1_000_000} MB {memory.MemoryHeaps[i].Flags}, types ")
+                heaps.Append(i == 0 ? "" : "; ").Append($"heap {i} {(long)memory.MemoryHeaps[i].Size / 1_000_000} MB {memory.MemoryHeaps[i].Flags}, types ")
                      .Append(string.Join(", ", types));
             }
             EngineLog.Engine($"vulkan: memory: {heaps}; {ResizableBar(memory)}");
             maxAnisotropy = vk.SamplerAnisotropy ? p.Limits.MaxSamplerAnisotropy : 1f;
             anisotropyAsTrilinear = vk.Identity.DriverId == NvidiaProprietary;
             maxLodBias = p.Limits.MaxSamplerLodBias;
-            depthFormat = (caps.Features(VkFormat.D24UNormS8UInt) & VkFormatFeatureFlags.DepthStencilAttachmentBit) != 0 ? VkFormat.D24UNormS8UInt : VkFormat.D32SFloatS8UInt;
+            depthFormat = (caps.Features(VkFormat.D24UnormS8Uint) & VkFormatFeatureFlags.DepthStencilAttachmentBit) != 0 ? VkFormat.D24UnormS8Uint : VkFormat.D32SfloatS8Uint;
             VkFormats.Sampled = f => (caps.Features(f) & (VkFormatFeatureFlags.SampledImageBit | VkFormatFeatureFlags.TransferDstBit)) == (VkFormatFeatureFlags.SampledImageBit | VkFormatFeatureFlags.TransferDstBit);
         }
 
@@ -207,7 +211,7 @@ namespace OniMoono.Desktop.Vulkan
             {
                 var f = memory.MemoryTypes[t].PropertyFlags;
                 if ((f & VkMemoryPropertyFlags.DeviceLocalBit) != 0 && (f & VkMemoryPropertyFlags.HostVisibleBit) != 0)
-                    mappable = Math.Max(mappable, (long)memory.MemoryHeaps[(int)memory.MemoryTypes[t].HeapIndex].Size.Value);
+                    mappable = Math.Max(mappable, (long)memory.MemoryHeaps[(int)memory.MemoryTypes[t].HeapIndex].Size);
             }
             if (mappable == 0) return "no device memory the CPU can map";
             return $"resizable BAR {(mappable > 300_000_000 ? "on" : "off")} ({mappable / 1_000_000} MB of device memory the CPU can map)";
@@ -221,6 +225,8 @@ namespace OniMoono.Desktop.Vulkan
         /// changes, and its GLCore programs compiled for a capture read the world's property
         /// textures (drawn by Unity's Vulkan programs) turned over.
         public override bool CaptureTileShaders => false;
+
+        public override int MaxHumanAtlases => HumanAtlases.Atlases(null);
 
         public static bool IsDeviceLost(Exception e)
             => e is VkResultError { Result: VkResult.ErrorDeviceLost } || e.InnerException is VkResultError { Result: VkResult.ErrorDeviceLost };
@@ -264,6 +270,7 @@ namespace OniMoono.Desktop.Vulkan
                 if (deviceLost) return false;
                 deviceLost = true;
                 EngineLog.Engine($"vulkan: the device was lost ({caps.Name}, {vk.DriverInfo}): {e.Message}\n{e.StackTrace}");
+                EngineLog.Engine("vulkan: the driver's fault report: " + (vk.DeviceFault ? VkDeviceFault.Query(vk.Device) : "none (no VK_EXT_device_fault)"));
                 return false;
             }
             if (failuresLogged.Add($"{e.GetType().FullName}: {e.Message}")) Debug.LogException(e);
@@ -319,6 +326,8 @@ namespace OniMoono.Desktop.Vulkan
                 EngineLog.Close();
                 Environment.Exit(70);
             }
+            if (presented == VkStartGuard.FramesToClear && VkFault.Has("fault-report"))
+                EngineLog.Engine("vulkan: ONI_VULKAN_FAIL=fault-report: " + (vk.DeviceFault ? VkDeviceFault.Query(vk.Device) : "no VK_EXT_device_fault"));
             if (presented == VkStartGuard.FramesToClear && guard != null)
             {
                 guard.Clear();
@@ -436,26 +445,20 @@ namespace OniMoono.Desktop.Vulkan
             return recorder.Record(program, recorder.StateOf(pass), inputs, worker.Arena);
         }
 
-        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<ImmediateVertex> vertices, Matrix4x4 modelView, Matrix4x4 projection)
+        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<float> data, bool compact, Matrix4x4 modelView, Matrix4x4 projection)
         {
-            if (vertices.Length == 0) return;
+            int count = data.Length / (compact ? ImmediateVertex.CompactFloats : ImmediateVertex.Floats);
+            if (count == 0) return;
             var recorded = RecordPass(modelView, Matrix4x4.identity, projection, out _);
             if (recorded == null) return;
-            const int floats = VkPipelines.ImmediateStride / 4;
-            var data = new float[vertices.Length * floats];
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                var v = vertices[i];
-                int o = i * floats;
-                data[o] = v.Position.x; data[o + 1] = v.Position.y; data[o + 2] = v.Position.z;
-                data[o + 3] = v.Color.r; data[o + 4] = v.Color.g; data[o + 5] = v.Color.b; data[o + 6] = v.Color.a;
-                Uv(data, o, 0, v.Uv0); Uv(data, o, 1, v.Uv1); Uv(data, o, 2, v.Uv2); Uv(data, o, 3, v.Uv3);
-                Uv(data, o, 4, v.Uv4); Uv(data, o, 5, v.Uv5); Uv(data, o, 6, v.Uv6); Uv(data, o, 7, v.Uv7);
-            }
+            // The frame's arena: the worker reads it until the frame has run. Widened to the
+            // pipeline's interleaved layout as it is streamed (ExecuteImmediate).
+            var (array, at) = worker.Arena.Floats(data.Length);
+            data.CopyTo(array.AsSpan(at, data.Length));
             int[] indices = null;
             if (primitive == ImmediatePrimitive.Quads)
             {
-                int quads = vertices.Length / 4;
+                int quads = count / 4;
                 indices = new int[quads * 6];
                 for (int q = 0; q < quads; q++)
                 {
@@ -463,8 +466,7 @@ namespace OniMoono.Desktop.Vulkan
                     indices.AsSpan(q * 6, 6).SetValues(b, b + 1, b + 2, b, b + 2, b + 3);
                 }
             }
-            int count = vertices.Length;
-            PostImmediate(() => ExecuteImmediate(recorded, primitive, data, count, indices));
+            PostImmediate(() => ExecuteImmediate(recorded, primitive, array, at, compact, count, indices));
         }
 
         // The immutable vertex data, material and pass are already recorded for this game
@@ -544,15 +546,6 @@ namespace OniMoono.Desktop.Vulkan
                 if (white != null) PrepareForSampling(cb, white, autoGenerateMips: false);
                 presenter.CaptureCleanMap(cb, frames, scene, generation, frame, sky, source, white?.Image, flip);
             });
-        }
-
-        static void Uv(float[] data, int vertex, int set, Vector4 uv)
-        {
-            int at = vertex + 7 + set * 4;
-            data[at] = uv.x;
-            data[at + 1] = uv.y;
-            data[at + 2] = uv.z;
-            data[at + 3] = uv.w;
         }
 
         public override void DrawMeshNow(MeshNative mesh, int subMesh, Matrix4x4 objectToWorld, Matrix4x4 view, Matrix4x4 projection)
@@ -713,7 +706,7 @@ namespace OniMoono.Desktop.Vulkan
                     }
             worker.Call(() =>
             {
-                var formats = VkTargetFormats.Of([VkFormat.R8G8B8A8UNorm], depthFormat, depthFormat, 1, flipped: false);
+                var formats = VkTargetFormats.Of([VkFormat.R8G8B8A8Unorm], depthFormat, depthFormat, 1, flipped: false);
                 foreach (var (shader, blob, state) in work)
                     if (Program(shader, blob) is { Vk: { } program } && CheckPipelines)
                         pipelines.Get(new VkPipelineKey(program, state, VkPipelines.ImmediateLayout, VkPrimitiveTopology.TriangleList, formats), null);
@@ -807,7 +800,7 @@ namespace OniMoono.Desktop.Vulkan
                     DstOffset = new VkOffset3D(to.x, dy, 0),
                     Extent = new VkExtent3D(from.width, from.height, 1),
                 };
-                vk.Device.PInvoke.vkCmdCopyImage.Invoke(cb.Handle, s.Image.Image, VkImageLayout.TransferSrcOptimal, d.Image.Image, VkImageLayout.TransferDstOptimal, 1, &region);
+                vk.Device.Fn.vkCmdCopyImage(cb.Handle, s.Image.Image, VkImageLayout.TransferSrcOptimal, d.Image.Image, VkImageLayout.TransferDstOptimal, 1, &region);
                 s.LastUsedBatch = d.LastUsedBatch = frames.Batch;
                 d.Dirty = true;
             });
@@ -906,11 +899,10 @@ namespace OniMoono.Desktop.Vulkan
             try
             {
                 var memory = vk.Physical.GetMemoryProperties();
-                Span<Brutal.VulkanApi.Vma.VmaBudget> budgets = new Brutal.VulkanApi.Vma.VmaBudget[memory.MemoryHeapCount];
-                vk.Allocator.GetHeapBudgets(budgets);
+                var budgets = vk.HeapBudgets();
                 var text = new System.Text.StringBuilder();
-                for (int i = 0; i < budgets.Length; i++)
-                    text.Append(i == 0 ? "" : ", ").Append($"heap {i} {(long)budgets[i].Usage.Value / 1_000_000} MB used of {(long)budgets[i].Budget.Value / 1_000_000} MB budget");
+                for (int i = 0; i < memory.MemoryHeapCount; i++)
+                    text.Append(i == 0 ? "" : ", ").Append($"heap {i} {(long)budgets[i].usage / 1_000_000} MB used of {(long)budgets[i].budget / 1_000_000} MB budget");
                 if (OperatingSystem.IsWindows() && vk.DxgiInterop && vk.Luid != 0 && OniMoono.Desktop.Gl.Dxgi.ProcessVideoMemory(vk.Luid) is var (local, nonLocal, budget))
                     text.Append($", process {local / 1_000_000} MB local (budget {budget / 1_000_000} MB), {nonLocal / 1_000_000} MB non-local");
                 return text.ToString();
@@ -926,16 +918,15 @@ namespace OniMoono.Desktop.Vulkan
         public override string MemoryCounters() => worker.Call(() =>
         {
             var memory = vk.Physical.GetMemoryProperties();
-            Span<Brutal.VulkanApi.Vma.VmaBudget> budgets = new Brutal.VulkanApi.Vma.VmaBudget[memory.MemoryHeapCount];
-            vk.Allocator.GetHeapBudgets(budgets);
+            var budgets = vk.HeapBudgets();
             var text = new System.Text.StringBuilder();
             for (int i = 0; i < budgets.Length; i++)
             {
                 if ((memory.MemoryHeaps[i].Flags & VkMemoryHeapFlags.DeviceLocalBit) == 0) continue;
-                text.Append(text.Length == 0 ? "" : "; ").Append($"heap {i}: {(long)budgets[i].Usage.Value >> 20} MiB used of {(long)budgets[i].Budget.Value >> 20} MiB budget");
+                text.Append(text.Length == 0 ? "" : "; ").Append($"heap {i}: {(long)budgets[i].usage >> 20} MiB used of {(long)budgets[i].budget >> 20} MiB budget");
                 // VK_EXT_memory_budget: the driver's figures, the whole process's use. Over
                 // the budget, Windows may move memory out of video memory (#115).
-                if (vk.MemoryBudget) text.Append(budgets[i].Usage.Value > budgets[i].Budget.Value ? " (the driver's; over it)" : " (the driver's)");
+                if (vk.MemoryBudget) text.Append(budgets[i].usage > budgets[i].budget ? " (the driver's; over it)" : " (the driver's)");
             }
             // Windows: the process's own video memory on the device's adapter (all of it,
             // DXGI's swap chain and shared texture too), as Windows counts it.
@@ -1029,9 +1020,9 @@ namespace OniMoono.Desktop.Vulkan
             foreach (var p in livePrograms) p.Destroy(vk);
             livePrograms.Clear();
             programs?.Dispose();
-            foreach (var s in samplers.Values) vk.Device.DestroySampler(s, null);
+            foreach (var s in samplers.Values) vk.Device.DestroySampler(s);
             samplers.Clear();
-            if (!surface.IsNull()) vk.Instance.DestroySurfaceKHR(surface, null);
+            if (!surface.IsNull) vk.Instance.DestroySurfaceKHR(surface);
         }
     }
 

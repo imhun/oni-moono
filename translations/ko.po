@@ -54,9 +54,9 @@ msgctxt "STRINGS.MOONO.TWEAKS.UI.RESET_SECTION"
 msgid "RESET SECTION"
 msgstr "이 섹션 초기화"
 
-msgctxt "STRINGS.MOONO.TWEAKS.UI.CHANGED"
-msgid "CHANGED"
-msgstr "변경됨"
+msgctxt "STRINGS.MOONO.TWEAKS.UI.CHANGED_TIP"
+msgid "Changed from the default."
+msgstr "기본값에서 변경되었습니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.UI.IN_LAUNCHER"
 msgid "IN THE LAUNCHER"
@@ -330,6 +330,14 @@ msgctxt "STRINGS.MOONO.TWEAKS.UI.GITHUB_OTHER_GAME"
 msgid "for another game update"
 msgstr "다른 게임 업데이트용"
 
+msgctxt "STRINGS.MOONO.TWEAKS.UI.GITHUB_DATA_FOLDER"
+msgid "needs the Default game data folder"
+msgstr "기본 게임 데이터 폴더 필요"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.GITHUB_DATA_FOLDER_WHY"
+msgid "Set the game data folder back to Default to use this version."
+msgstr "이 버전을 사용하려면 게임 데이터 폴더를 기본값으로 되돌리세요."
+
 msgctxt "STRINGS.MOONO.TWEAKS.UI.OVERLAP_REWRITES"
 msgid "{0} also patches {1} (it rewrites the game's code)."
 msgstr "{0}도 {1}을(를) 패치합니다(게임의 코드를 다시 씁니다)."
@@ -381,6 +389,14 @@ msgstr "활성화되지 않은 모드의 항목을 사용하고 있을 수 있�
 msgctxt "STRINGS.MOONO.TWEAKS.UI.LOAD_FAILED_MORE"
 msgid "and {0} more"
 msgstr "외 {0}개"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.SOUND_OFF_TITLE"
+msgid "NO SOUND"
+msgstr "소리 없음"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.SOUND_OFF_BODY"
+msgid "The game couldn't open your sound device, so it plays without sound.\n\nIf you play in Moono's sandbox, starting the game without it may bring the sound back. Please report this on Moono's GitHub page with your Player.log."
+msgstr "게임이 사운드 장치를 열 수 없어 소리 없이 실행됩니다.\n\nMoono의 샌드박스에서 플레이 중이라면 샌드박스 없이 게임을 시작하면 소리가 돌아올 수 있습니다. Player.log와 함께 Moono의 GitHub 페이지에 알려 주세요."
 
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.OPTIONS_GRAPHICS"
 msgid "Graphics"
@@ -482,30 +498,6 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDERER.OPENGL"
 msgid "opengl"
 msgstr "opengl"
 
-msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.TITLE"
-msgid "Render scale"
-msgstr "렌더링 배율"
-
-msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.EFFECT"
-msgid "Renders below the window's resolution for more FPS, with softer edges."
-msgstr "창 해상도보다 낮게 렌더링해 FPS를 높이지만 가장자리가 더 부드러워집니다."
-
-msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.DETAIL"
-msgid "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart."
-msgstr "100%가 가장 선명합니다. Intel Mac에서는 균형 잡힌 75%가 기본값입니다. 값이 낮을수록 더 빠릅니다. 재시작이 필요합니다."
-
-msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.1"
-msgid "Native (100%)"
-msgstr "기본 (100%)"
-
-msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_75"
-msgid "Balanced (75%)"
-msgstr "균형 (75%)"
-
-msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_5"
-msgid "Performance (50%)"
-msgstr "성능 (50%)"
-
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DXGI.TITLE"
 msgid "Present through Direct3D on Windows"
 msgstr "Windows에서 Direct3D로 표시"
@@ -535,8 +527,8 @@ msgid "Auto HDR"
 msgstr "자동 HDR"
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.AUTO_HDR.EFFECT"
-msgid "Lets Windows' Auto HDR brighten the game on an HDR display. Applies from the next start."
-msgstr "Windows의 자동 HDR이 HDR 디스플레이에서 게임을 밝게 표시하게 합니다. 다음 시작부터 적용됩니다."
+msgid "Lets Windows' Auto HDR brighten the game on an HDR display. Needs a restart."
+msgstr "Windows의 자동 HDR이 HDR 디스플레이에서 게임을 밝게 표시하게 합니다. 다시 시작해야 합니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.AUTO_HDR.DETAIL"
 msgid "Windows (default) follows the Auto HDR switch in Windows' display settings."
@@ -602,6 +594,42 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC.LOW_MEMORY"
 msgid "low memory"
 msgstr "저메모리"
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.GC_PINNING.TITLE"
+msgid "Pin garbage collection threads"
+msgstr "가비지 컬렉션 스레드 고정"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.GC_PINNING.EFFECT"
+msgid "Keeps each garbage collection thread on one processor. Needs a restart."
+msgstr "가비지 컬렉션 스레드를 각각 한 프로세서에 고정합니다. 다시 시작해야 합니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.GC_PINNING.DETAIL"
+msgid "Auto (default) pins them, except on CPUs with performance and efficiency cores. Pinned is a little faster, but the game can freeze while another program keeps a processor busy. Only with Fast garbage collection."
+msgstr "자동(기본)은 성능 코어와 효율 코어가 있는 CPU를 빼고 고정합니다. 고정하면 조금 더 빠르지만, 다른 프로그램이 프로세서를 계속 쓰는 동안 게임이 멈출 수 있습니다. 빠른 가비지 컬렉션일 때만 적용됩니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC_PINNING.AUTO"
+msgid "auto"
+msgstr "자동"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC_PINNING.ON"
+msgid "on"
+msgstr "켜짐"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC_PINNING.OFF"
+msgid "off"
+msgstr "꺼짐"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.LARGE_PAGES.TITLE"
+msgid "Large memory pages"
+msgstr "큰 메모리 페이지"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.LARGE_PAGES.EFFECT"
+msgid "May raise the frame rate on large colonies. Needs a restart."
+msgstr "큰 콜로니에서 프레임 속도가 높아질 수 있습니다. 재시작이 필요합니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.LARGE_PAGES.DETAIL"
+msgid "Experimental. After a colony loads, its memory is moved to 2 MB pages in the background. Small hitches are possible while that runs. Needs Linux 6.1 or newer."
+msgstr "실험적 기능입니다. 콜로니를 불러온 뒤 메모리를 백그라운드에서 2 MB 페이지로 옮깁니다. 그동안 약간 끊길 수 있습니다. Linux 6.1 이상이 필요합니다."
+
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.OPTIONS_SYSTEM"
 msgid "System"
 msgstr "시스템"
@@ -665,6 +693,30 @@ msgstr "시드가 원본 게임과 같은 맵을 만듭니다."
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.EXACT_WORLDGEN.DETAIL"
 msgid "Off: borders between biomes can come out slightly different on new maps. Existing saves aren't affected."
 msgstr "끄면: 새 맵에서 생물군계 사이의 경계가 조금 다르게 나올 수 있습니다. 기존 저장 파일에는 영향이 없습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.KEEP_MODS_AFTER_CRASH.TITLE"
+msgid "Keep mods on when the game crashes"
+msgstr "게임이 충돌해도 모드 유지"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.KEEP_MODS_AFTER_CRASH.EFFECT"
+msgid "The game doesn't turn mods off by itself after a crash."
+msgstr "충돌 후 게임이 모드를 스스로 끄지 않습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.KEEP_MODS_AFTER_CRASH.DETAIL"
+msgid "The crash window still marks the mods to blame, and you can turn them off there. A mod that fails to load stays on too."
+msgstr "충돌 창은 여전히 원인인 모드를 표시하며, 그곳에서 끌 수 있습니다. 불러오기에 실패한 모드도 켜진 채로 남습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MOD_SAFE_MODE.TITLE"
+msgid "Mod Safe Mode"
+msgstr "모드 안전 모드"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MOD_SAFE_MODE.EFFECT"
+msgid "After a crash while loading mods, the next start loads none but translations."
+msgstr "모드를 불러오다 충돌하면 다음 시작에서는 번역 외의 모드를 불러오지 않습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MOD_SAFE_MODE.DETAIL"
+msgid "Off: your mods always load, even after such a crash."
+msgstr "끔: 그런 충돌 뒤에도 항상 모드를 불러옵니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.SAVING"
 msgid "Saving"
@@ -822,6 +874,62 @@ msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_PIPE_REBUILDS.EFFECT"
 msgid "Building or removing pipes doesn't stall the game."
 msgstr "파이프를 짓거나 철거해도 게임이 멈칫하지 않습니다."
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CROWDING_CHECKS.TITLE"
+msgid "Faster critter crowding checks"
+msgstr "더 빠른 과밀 검사"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CROWDING_CHECKS.EFFECT"
+msgid "Building or digging where many critters roam doesn't stall the game."
+msgstr "생물이 많은 곳에서 건설하거나 굴착해도 게임이 멈칫하지 않습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CROWDING_CHECKS.DETAIL"
+msgid "When a tile or building changes an area, each critter in it counts the area's critters again and remakes the area's room, so a herd of thousands took a long pause. Each count now goes on from the last one and the rooms take less work, with the same result."
+msgstr "타일이나 건물이 구역을 바꾸면 그 안의 생물이 각각 구역의 생물을 다시 세고 구역의 방을 다시 만들기 때문에, 수천 마리 무리에서는 긴 멈춤이 생겼습니다. 이제 각 집계는 지난 집계에서 이어서 세고 방을 만드는 작업도 줄었으며, 결과는 같습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_FOOD_SEARCH.TITLE"
+msgid "Faster critter meal searches"
+msgstr "더 빠른 생물 먹이 탐색"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_FOOD_SEARCH.EFFECT"
+msgid "Hungry critters look only at the items they can eat."
+msgstr "배고픈 생물이 먹을 수 있는 것만 살펴봅니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_FOOD_SEARCH.DETAIL"
+msgid "In the original, each one goes through everything around it, other critters included. That adds up where thousands live close together."
+msgstr "원본에서는 다른 생물까지 포함해 주변의 모든 것을 살펴봅니다. 수천 마리가 모여 사는 곳에서는 그 부담이 쌓입니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CLOSEST_ITEMS.TITLE"
+msgid "Faster Bionic supply searches"
+msgstr "더 빠른 바이오닉 보급품 찾기"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CLOSEST_ITEMS.EFFECT"
+msgid "Less work for Bionic Duplicants finding power banks and other supplies."
+msgstr "바이오닉 복제체가 파워 뱅크와 다른 보급품을 찾는 작업이 줄어듭니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ARM_BATCHES.TITLE"
+msgid "Faster auto-sweeper updates"
+msgstr "더 빠른 자동정리기 업데이트"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ARM_BATCHES.EFFECT"
+msgid "Auto-sweepers' checks spread evenly over the CPU's cores."
+msgstr "자동정리기의 검사가 CPU 코어에 고르게 나뉩니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.CLOSEST"
+msgid "A Bionic Duplicant's power bank search ~1.1 → ~0.35 ms, ~0.36 ms a frame with 12 Bionic Duplicants"
+msgstr "바이오닉 복제체 한 명의 파워 뱅크 찾기 ~1.1 → ~0.35 ms, 바이오닉 12명일 때 프레임당 ~0.36 ms"
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.ARMS"
+msgid "The auto-sweepers' update once a game second ~14 → ~9 ms"
+msgstr "게임 1초마다 하는 자동정리기 업데이트 ~14 → ~9 ms"
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.CULL"
+msgid "A frame ~10.3 → ~9.8 ms, with about 460 of 690 animation draws a frame skipped"
+msgstr "프레임 ~10.3 → ~9.8 ms, 프레임당 애니메이션 그리기 690회 중 약 460회 생략"
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.CROWDING"
+msgid "The hitch after a tile change beside 5,000 critters ~1 s → ~0.05 s"
+msgstr "생물 5,000마리 옆에서 타일을 바꾼 뒤의 멈칫 ~1초 → ~0.05초"
+
 msgctxt "STRINGS.MOONO.TWEAKS.GAINS.PIPES"
 msgid "Each pipe network rebuild ~25 ms shorter on a colony with 27,000 pipes (~57 → ~32 ms)"
 msgstr "파이프 27,000개인 콜로니에서 파이프 네트워크 재구성 1회당 ~25 ms 단축(~57 → ~32 ms)"
@@ -950,6 +1058,18 @@ msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_TABLE_ROWS.EFFECT"
 msgid "Consumables, Vitals and Priorities open much faster with many Duplicants."
 msgstr "복제체가 많아도 소모품, 생명징후, 우선순위가 훨씬 빨리 열립니다."
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ERRANDS_TAB.TITLE"
+msgid "Smoother errands tab"
+msgstr "더 부드러운 용무 탭"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ERRANDS_TAB.EFFECT"
+msgid "A building's Errands tab doesn't slow the game when it has many errands."
+msgstr "용무가 많은 건물의 용무 탭이 게임을 느리게 하지 않습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.ERRANDS"
+msgid "A building's Errands tab with 150 errands ~28 → ~2 ms a frame"
+msgstr "용무 150개가 있는 건물의 용무 탭 약 28 → 약 2ms/프레임"
+
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ANIM_EVENTS.TITLE"
 msgid "Faster animation events"
 msgstr "더 빠른 애니메이션 이벤트"
@@ -981,6 +1101,14 @@ msgstr "병렬 애니메이션 업로드"
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ANIM_BATCHES.EFFECT"
 msgid "Animation data for the graphics card is prepared on several threads."
 msgstr "그래픽 카드로 보낼 애니메이션 데이터를 여러 스레드에서 준비합니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.CULL_ANIM_BATCHES.TITLE"
+msgid "Skip unseen animations"
+msgstr "보이지 않는 애니메이션 건너뛰기"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.CULL_ANIM_BATCHES.EFFECT"
+msgid "Animations out of view aren't drawn."
+msgstr "화면 밖의 애니메이션은 그리지 않습니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_SYMBOL_OVERRIDES.TITLE"
 msgid "Fewer animation uploads"
@@ -1094,6 +1222,18 @@ msgctxt "STRINGS.MOONO.TWEAKS.ROWS.BRAIN_RATE.DETAIL"
 msgid "Critters may act at slightly different moments than in the original."
 msgstr "크리터가 원본 게임과 조금 다른 순간에 행동할 수 있습니다."
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MORE_CRITTER_TURNS.TITLE"
+msgid "More responsive critters"
+msgstr "더 잘 반응하는 크리터"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MORE_CRITTER_TURNS.EFFECT"
+msgid "Every critter gets a chance to act at least once every 15 game seconds, even with thousands of them."
+msgstr "크리터가 수천 마리여도 모두 게임 시간으로 적어도 15초에 한 번은 행동할 기회를 얻습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MORE_CRITTER_TURNS.DETAIL"
+msgid "Ranches may produce more than in the original. Uses more CPU the more critters there are, so the largest colonies may still wait longer."
+msgstr "목장의 생산량이 원본보다 많아질 수 있습니다. 크리터가 많을수록 CPU를 더 쓰므로, 아주 큰 콜로니에서는 더 오래 기다릴 수 있습니다."
+
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.BUG_FIXES"
 msgid "Bug fixes"
 msgstr "버그 수정"
@@ -1169,6 +1309,34 @@ msgstr "로드할 때 이전 콜로니 해제"
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_OLD_COLONY_MEMORY.EFFECT"
 msgid "Loading a save no longer keeps the colony before it in memory."
 msgstr "세이브를 로드해도 이전 콜로니가 더 이상 메모리에 남지 않습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DESTROYED_ITEM_MEMORY.TITLE"
+msgid "Release what is gone"
+msgstr "사라진 것 해제"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DESTROYED_ITEM_MEMORY.EFFECT"
+msgid "Items that were used up and critters that died no longer stay in memory."
+msgstr "다 쓴 아이템과 죽은 생물이 더 이상 메모리에 남지 않습니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DUPLICANT_ATLASES.TITLE"
+msgid "Duplicants without red boxes"
+msgstr "빨간 상자 없는 복제체"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DUPLICANT_ATLASES.EFFECT"
+msgid "Duplicants wearing many outfit, hat or mod parts are drawn whole, not with red boxes."
+msgstr "의상, 모자, 모드 부품을 많이 착용한 복제체가 빨간 상자 없이 온전하게 그려집니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_CRASH_BLAME.TITLE"
+msgid "Blame the mods that caused a crash"
+msgstr "충돌을 일으킨 모드만 지목"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_CRASH_BLAME.EFFECT"
+msgid "After a crash, the game turns off only the mods that caused it."
+msgstr "충돌 후 게임이 원인이 된 모드만 끕니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_CRASH_BLAME.DETAIL"
+msgid "Mods that may have caused it are marked in orange and stay on. In the original, mods that had nothing to do with the crash were often turned off."
+msgstr "원인일 수 있는 모드는 주황색으로 표시되고 켜진 채로 남습니다. 원본에서는 충돌과 관계없는 모드도 자주 꺼졌습니다."
 
 msgctxt "STRINGS.MOONO.LOADER.TITLE"
 msgid "Play with Moono?"
@@ -1342,13 +1510,33 @@ msgctxt "STRINGS.MOONO.START.GAME_FILES_UNREADABLE"
 msgid "Moono couldn't read files of Oxygen Not Included: access was denied. The game's folder:\n{0}\n\nDenied: {1}\n\nTheir permissions don't let Moono read them, or an antivirus blocks them. Check both, then start Moono again."
 msgstr "Moono가 Oxygen Not Included의 파일을 읽지 못했습니다: 액세스가 거부되었습니다. 게임 폴더:\n{0}\n\n거부됨: {1}\n\n파일 권한이 Moono의 읽기를 허용하지 않거나 백신 프로그램이 차단하고 있습니다. 둘 다 확인한 다음 Moono를 다시 시작하세요."
 
+msgctxt "STRINGS.MOONO.START.GAME_FILE_DAMAGED"
+msgid "The game's file {1} looks damaged or modified, and Moono can't load it. The game's folder:\n{0}\n\nTo restore it, in your Steam Library right-click Oxygen Not Included → Properties → Installed Files → Verify integrity of game files. If you have the game from Epic, reinstall it. Then start Moono again."
+msgstr "게임 파일 {1}이(가) 손상되었거나 수정된 것 같아 Moono가 불러올 수 없습니다. 게임 폴더:\n{0}\n\n복구하려면 Steam 라이브러리에서 Oxygen Not Included를 오른쪽 클릭 → 속성 → 설치된 파일 → 게임 파일 무결성 확인을 고르세요. Epic에서 받은 게임이라면 다시 설치하세요. 그런 다음 Moono를 다시 시작하세요."
+
+msgctxt "STRINGS.MOONO.START.GAME_FILE_IN_USE"
+msgid "Moono couldn't read the game's file {1}: another program is using it. The game's folder:\n{0}\n\nSteam may be updating or verifying the game, or an antivirus may be scanning it. Wait until that is done, then start Moono again."
+msgstr "Moono가 게임 파일 {1}을(를) 읽지 못했습니다: 다른 프로그램이 사용 중입니다. 게임 폴더:\n{0}\n\nSteam이 게임을 업데이트하거나 확인하는 중이거나, 백신 프로그램이 검사하는 중일 수 있습니다. 끝날 때까지 기다린 다음 Moono를 다시 시작하세요."
+
+msgctxt "STRINGS.MOONO.START.OWN_FILE_BLOCKED"
+msgid "Moono couldn't open one of its own files, although it is there:\n{0}\n\nYour antivirus or other security software most likely blocks it. Add Moono's folder to its exclusions:\n{1}\n\nThen start Moono again."
+msgstr "Moono가 자체 파일 하나를 열지 못했습니다. 파일은 그 자리에 있습니다:\n{0}\n\n백신 프로그램이나 다른 보안 소프트웨어가 차단하고 있을 가능성이 높습니다. Moono 폴더를 제외 항목에 추가하세요:\n{1}\n\n그런 다음 Moono를 다시 시작하세요."
+
+msgctxt "STRINGS.MOONO.START.OWN_FILE_DAMAGED"
+msgid "One of Moono's own files is damaged:\n{0}\n\nIt doesn't match the file Moono installed. This can happen when the computer stops while Moono installs an update. To repair it, delete this folder, then start the game again:\n{1}"
+msgstr "Moono 자체 파일 중 하나가 손상되었습니다:\n{0}\n\nMoono가 설치한 파일과 일치하지 않습니다. Moono가 업데이트를 설치하는 동안 컴퓨터가 멈추면 이런 일이 생길 수 있습니다. 복구하려면 이 폴더를 삭제한 다음 게임을 다시 시작하세요:\n{1}"
+
 msgctxt "STRINGS.MOONO.START.NO_GRAPHICS"
-msgid "Moono couldn't start the game's graphics. Each renderer failed:\n{0}\n\nCheck that your graphics driver is installed and working. After a driver update, restart the computer.\n\nThe log has more:\n{1}"
-msgstr "Moono가 게임 그래픽을 시작하지 못했습니다. 모든 렌더러가 실패했습니다:\n{0}\n\n그래픽 드라이버가 설치되어 있고 정상적으로 작동하는지 확인하세요. 드라이버를 업데이트한 뒤에는 컴퓨터를 다시 시작하세요.\n\n자세한 내용은 로그에 있습니다:\n{1}"
+msgid "Moono startup failed with a graphics error. Each renderer failed:\n{0}\n\nCheck that your graphics driver is installed and working. After a driver update, restart the computer.\n\nThe log has more:\n{1}"
+msgstr "그래픽 오류로 Moono를 시작하지 못했습니다. 모든 렌더러가 실패했습니다:\n{0}\n\n그래픽 드라이버가 설치되어 있고 정상적으로 작동하는지 확인하세요. 드라이버를 업데이트한 뒤에는 컴퓨터를 다시 시작하세요.\n\n자세한 내용은 로그에 있습니다:\n{1}"
 
 msgctxt "STRINGS.MOONO.START.SANDBOX_FAILED"
-msgid "Moono couldn't start the game in its sandbox:\n{0}\n\nTurn the sandbox off and start the game without it?\n\n(Yes: the game starts outside the sandbox, which stays off until you turn it on again in the Moono launcher. No: the game doesn't start.)"
-msgstr "Moono가 샌드박스에서 게임을 시작하지 못했습니다:\n{0}\n\n샌드박스를 끄고 샌드박스 없이 게임을 시작할까요?\n\n(예: 게임이 샌드박스 밖에서 시작되며, Moono 런처에서 다시 켤 때까지 샌드박스는 꺼진 상태로 유지됩니다. 아니요: 게임이 시작되지 않습니다.)"
+msgid "Moono couldn't start in sandbox:\n{0}\n\nTo play without the sandbox, turn it off in the Moono launcher."
+msgstr "Moono가 샌드박스에서 시작하지 못했습니다:\n{0}\n\n샌드박스 없이 플레이하려면 Moono 런처에서 샌드박스를 끄세요."
+
+msgctxt "STRINGS.MOONO.START.SANDBOX_NO_ACCESS"
+msgid "Windows didn't let Moono change the permissions of {0}."
+msgstr "Windows에서 Moono가 {0}의 권한을 변경하지 못하게 했습니다."
 
 msgctxt "STRINGS.MOONO.START.SANDBOX_LINK_OUTSIDE"
 msgid "The game couldn't open:\n{0}\n\nIt is a link to {1}, outside the game's folder. Moono's sandbox follows such a link only when it finds it as the game starts. Start the game again to have it followed."
@@ -1398,6 +1586,26 @@ msgctxt "STRINGS.MOONO.LAUNCHER.GAME_BUILD"
 msgid "Game build {0}"
 msgstr "게임 빌드 {0}"
 
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH"
+msgid "Search"
+msgstr "검색"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLEAR_SEARCH"
+msgid "Clear search"
+msgstr "검색 지우기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_NONE"
+msgid "Nothing matches “{0}”."
+msgstr "‘{0}’와(과) 일치하는 항목이 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_GO_TO"
+msgid "Go to"
+msgstr "바로 가기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_SHOW_ALL"
+msgid "Show all {0}"
+msgstr "{0}개 모두 보기"
+
 msgctxt "STRINGS.MOONO.LAUNCHER.COULDNT_SAVE"
 msgid "Couldn't save: {0}"
 msgstr "저장할 수 없습니다: {0}"
@@ -1413,6 +1621,18 @@ msgstr "{0} 외 {1}개"
 msgctxt "STRINGS.MOONO.LAUNCHER.CLOSE"
 msgid "Close"
 msgstr "닫기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MINIMIZE"
+msgid "Minimize"
+msgstr "최소화"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MAXIMIZE"
+msgid "Maximize"
+msgstr "최대화"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESTORE"
+msgid "Restore"
+msgstr "이전 크기로 복원"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.CANCEL"
 msgid "Cancel"
@@ -1479,8 +1699,8 @@ msgid "Moono {0} is out"
 msgstr "Moono {0} 출시"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.VERSION_CURRENT"
-msgid "{0} is up to date"
-msgstr "{0}은(는) 최신 버전입니다"
+msgid "Up to date"
+msgstr "최신 버전입니다"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.CARD_BROKEN_ONE"
 msgid "1 mod broken on this game version"
@@ -1582,10 +1802,6 @@ msgctxt "STRINGS.MOONO.LAUNCHER.TURN_ALL_OFF"
 msgid "Turn all off"
 msgstr "모두 끄기"
 
-msgctxt "STRINGS.MOONO.LAUNCHER.CHANGED"
-msgid "Changed"
-msgstr "변경됨"
-
 msgctxt "STRINGS.MOONO.LAUNCHER.NOT_AVAILABLE"
 msgid "Not available on this game version"
 msgstr "이 게임 버전에서는 사용할 수 없음"
@@ -1618,9 +1834,113 @@ msgctxt "STRINGS.MOONO.LAUNCHER.CHECKED_RECENTLY"
 msgid "Checked a moment ago"
 msgstr "방금 확인했습니다"
 
-msgctxt "STRINGS.MOONO.LAUNCHER.UPDATE_BEFORE_PLAY"
-msgid "Update before Play"
-msgstr "플레이 전에 업데이트"
+msgctxt "STRINGS.MOONO.LAUNCHER.UPDATES"
+msgid "Updates"
+msgstr "업데이트"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_IN_GAME"
+msgid "In game"
+msgstr "게임 내"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_BEFORE_PLAY"
+msgid "Before Play"
+msgstr "플레이 전"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_MANUAL"
+msgid "Manual"
+msgstr "수동"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_IN_GAME_LINE"
+msgid "No change from the original game. Requires a game restart on mod updates."
+msgstr "원래 게임과 같습니다. 모드가 업데이트되면 게임을 다시 시작해야 합니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_BEFORE_PLAY_LINE"
+msgid "Moono updates mods before the game starts. No game restart on mod updates."
+msgstr "Moono가 게임 시작 전에 모드를 업데이트합니다. 모드 업데이트로 게임을 다시 시작할 필요가 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_MANUAL_LINE"
+msgid "Disables all mod updates, for those who want fine control."
+msgstr "모든 모드 업데이트를 끕니다. 세밀하게 관리하려는 분을 위한 설정입니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.FILTER_PAUSED"
+msgid "Paused"
+msgstr "일시 중지됨"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_PAUSED"
+msgid "Paused"
+msgstr "일시 중지됨"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSED_NEWER"
+msgid "Newer upload {0} waits"
+msgstr "{0} 새 업로드 대기 중"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSED_KEPT"
+msgid "Kept at {0}"
+msgstr "{0} 버전 유지"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSE_UPDATES"
+msgid "Pause updates"
+msgstr "업데이트 일시 중지"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESUME_UPDATES"
+msgid "Resume updates"
+msgstr "업데이트 재개"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSE_FOR"
+msgid "Pause updates for {0}"
+msgstr "{0} 업데이트 일시 중지"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESUME_FOR"
+msgid "Resume updates for {0}"
+msgstr "{0} 업데이트 재개"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSED_SAID"
+msgid "Updates paused for {0}"
+msgstr "{0} 업데이트를 일시 중지했습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESUMED_SAID"
+msgid "Updates resumed for {0}"
+msgstr "{0} 업데이트를 재개했습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.UPDATE_NOW"
+msgid "Update now"
+msgstr "지금 업데이트"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_IN_GAME_ONE"
+msgid "Switching to in-game updating: 1 mod has a newer upload and will update the next time the game opens. This is not reversible."
+msgstr "게임 내 업데이트로 전환: 모드 1개에 새 업로드가 있으며 다음에 게임을 열 때 업데이트됩니다. 되돌릴 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_IN_GAME_MANY"
+msgid "Switching to in-game updating: {0} mods have newer uploads and will update the next time the game opens. This is not reversible."
+msgstr "게임 내 업데이트로 전환: 모드 {0}개에 새 업로드가 있으며 다음에 게임을 열 때 업데이트됩니다. 되돌릴 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_BEFORE_PLAY_ONE"
+msgid "Switching to updating before Play: 1 mod has a newer upload and will update before the game starts. This is not reversible."
+msgstr "플레이 전 업데이트로 전환: 모드 1개에 새 업로드가 있으며 게임 시작 전에 업데이트됩니다. 되돌릴 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_BEFORE_PLAY_MANY"
+msgid "Switching to updating before Play: {0} mods have newer uploads and will update before the game starts. This is not reversible."
+msgstr "플레이 전 업데이트로 전환: 모드 {0}개에 새 업로드가 있으며 게임 시작 전에 업데이트됩니다. 되돌릴 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SWITCH"
+msgid "Switch"
+msgstr "전환"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.STAY_MANUAL"
+msgid "Stay in Manual"
+msgstr "수동 유지"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MANUAL_WAITING_ONE"
+msgid "1 of your mods has a newer upload."
+msgstr "모드 1개에 새 업로드가 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MANUAL_WAITING_MANY"
+msgid "{0} of your mods have newer uploads."
+msgstr "모드 {0}개에 새 업로드가 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REVIEW_UPDATES"
+msgid "Review updates"
+msgstr "업데이트 보기"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_MODS"
 msgid "Search {0} mods"
@@ -1653,10 +1973,6 @@ msgstr "켜기"
 msgctxt "STRINGS.MOONO.LAUNCHER.COLUMN_MOD"
 msgid "Mod"
 msgstr "모드"
-
-msgctxt "STRINGS.MOONO.LAUNCHER.COLUMN_STATUS"
-msgid "Status"
-msgstr "상태"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.SORT"
 msgid "Sort: {0}"
@@ -1786,10 +2102,6 @@ msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_UPDATE_AVAILABLE"
 msgid "Update available"
 msgstr "업데이트 있음"
 
-msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_LOCAL"
-msgid "Local"
-msgstr "로컬"
-
 msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_UPDATED_WHEN"
 msgid "Updated {0}"
 msgstr "{0} 업데이트됨"
@@ -1797,6 +2109,70 @@ msgstr "{0} 업데이트됨"
 msgctxt "STRINGS.MOONO.LAUNCHER.OPEN_FOLDER"
 msgid "Open folder"
 msgstr "폴더 열기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOD_SETTINGS"
+msgid "Settings"
+msgstr "설정"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOD_SETTINGS_TITLE"
+msgid "{0} settings"
+msgstr "{0} 설정"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_SETTINGS"
+msgid "Search settings"
+msgstr "설정 검색"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_NO_MATCH"
+msgid "No settings match."
+msgstr "일치하는 설정이 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_MORE_IN_GAME"
+msgid "This mod has more settings in the game."
+msgstr "이 모드에는 게임 안에서 바꿀 수 있는 설정이 더 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_SAVED"
+msgid "Settings saved"
+msgstr "설정을 저장했습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_UNREADABLE"
+msgid "Couldn't read the settings: {0}"
+msgstr "설정을 읽지 못했습니다: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_GAME_RUNNING"
+msgid "The game is running. Close it to change mod settings here."
+msgstr "게임이 실행 중입니다. 여기서 모드 설정을 바꾸려면 게임을 종료하세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESET_TO_DEFAULTS"
+msgid "Reset to defaults"
+msgstr "기본값으로 되돌리기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SAVE"
+msgid "Save"
+msgstr "저장"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SET_BY_MOD"
+msgid "Mod default"
+msgstr "모드 기본값"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.ON"
+msgid "On"
+msgstr "켜기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.OFF"
+msgid "Off"
+msgstr "끄기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NUMBER_RANGE"
+msgid "{0} to {1}"
+msgstr "{0}~{1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NOT_A_NUMBER"
+msgid "Not a number"
+msgstr "숫자가 아닙니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NOT_WHOLE_NUMBER"
+msgid "Not a whole number"
+msgstr "정수가 아닙니다"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.WORKSHOP_PAGE"
 msgid "Workshop page"
@@ -2070,6 +2446,10 @@ msgctxt "STRINGS.MOONO.LAUNCHER.NONE_YET"
 msgid "None yet."
 msgstr "아직 없음."
 
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_KEPT_COPY_Q"
+msgid "Delete {0}?"
+msgstr "{0}을(를) 삭제할까요?"
+
 msgctxt "STRINGS.MOONO.LAUNCHER.REMOVE"
 msgid "Remove"
 msgstr "삭제"
@@ -2230,6 +2610,10 @@ msgctxt "STRINGS.MOONO.LAUNCHER.LOAD_TITLE"
 msgid "Load a colony"
 msgstr "콜로니 불러오기"
 
+msgctxt "STRINGS.MOONO.LAUNCHER.NO_COLONY_NAMED"
+msgid "No colony is named like “{0}”."
+msgstr "“{0}”와(과) 비슷한 이름의 식민지가 없습니다."
+
 msgctxt "STRINGS.MOONO.LAUNCHER.COLONIES_SHOWN"
 msgid "{0} of {1} colonies"
 msgstr "콜로니 {1}개 중 {0}개"
@@ -2345,6 +2729,30 @@ msgstr "릴리스 페이지"
 msgctxt "STRINGS.MOONO.LAUNCHER.COPY_LINK"
 msgid "Copy download link"
 msgstr "다운로드 링크 복사"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.COPY"
+msgid "Copy"
+msgstr "복사"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CUT"
+msgid "Cut"
+msgstr "잘라내기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PASTE"
+msgid "Paste"
+msgstr "붙여넣기"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.UNDO"
+msgid "Undo"
+msgstr "실행 취소"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SELECT_ALL"
+msgid "Select all"
+msgstr "모두 선택"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.COPY_ADDRESS"
+msgid "Copy link"
+msgstr "링크 복사"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.LINK_COPIED"
 msgid "Download link copied"
@@ -2551,8 +2959,8 @@ msgid "Experimental. The camera moves apart from the game's frame rate, so it co
 msgstr "실험적 기능입니다. 카메라가 게임의 프레임 레이트와 따로 움직여 꾸준히 부드럽게 느껴집니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.SMOOTH_CAMERA.DETAIL"
-msgid "Uses more video memory. Uses Vulkan. On Windows, enable Direct3D presentation. Applies from the next start. FPS counters such as Steam's show the display's rate, not the game's."
-msgstr "비디오 메모리를 더 사용합니다. Vulkan을 사용합니다. Windows에서는 Direct3D 화면 출력을 켜세요. 다음 실행부터 적용됩니다. Steam 등의 FPS 표시는 게임이 아니라 디스플레이의 속도를 보여 줍니다."
+msgid "Uses more video memory. Uses Vulkan. On Windows, enable Direct3D presentation. Needs a restart. FPS counters such as Steam's show the display's rate, not the game's."
+msgstr "비디오 메모리를 더 사용합니다. Vulkan을 사용합니다. Windows에서는 Direct3D 화면 출력을 켜세요. 다시 시작해야 합니다. Steam 등의 FPS 표시는 게임이 아니라 디스플레이의 속도를 보여 줍니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.UI.NOT_THIS_RENDERER"
 msgid "NOT WITH THIS RENDERER"
@@ -2579,8 +2987,8 @@ msgid "How far past the screen's edge to draw, so fast pans stay sharp."
 msgstr "빠르게 이동해도 선명하도록 화면 가장자리 너머를 얼마나 그릴지 정합니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.SMOOTH_CAMERA_MARGIN.DETAIL"
-msgid "Normal draws 1.2 times the screen and adds about 1 ms per game frame; Wide draws 1.4 times and a bit more. With Normal, fast pans may show blurry edges; Off blurs them most. Applies from the next start."
-msgstr "보통은 화면의 1.2배를 그리며 게임 프레임마다 약 1 ms가 더 걸리고, 넓게는 1.4배를 그리며 조금 더 걸립니다. 보통에서는 빠르게 이동할 때 가장자리가 흐릿할 수 있고, 끄기가 가장 흐릿합니다. 다음 시작부터 적용됩니다."
+msgid "Normal draws 1.2 times the screen and adds about 1 ms per game frame; Wide draws 1.4 times and a bit more. With Normal, fast pans may show blurry edges; Off blurs them most. Needs a restart."
+msgstr "보통은 화면의 1.2배를 그리며 게임 프레임마다 약 1 ms가 더 걸리고, 넓게는 1.4배를 그리며 조금 더 걸립니다. 보통에서는 빠르게 이동할 때 가장자리가 흐릿할 수 있고, 끄기가 가장 흐릿합니다. 다시 시작해야 합니다."
 
 msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.SMOOTH_CAMERA_MARGIN.OFF"
 msgid "off"
@@ -2602,6 +3010,374 @@ msgctxt "STRINGS.MOONO.TWEAKS.UI.NEEDS_ROW_TIP"
 msgid "Needs {0}."
 msgstr "{0} 옵션이 필요합니다."
 
+msgctxt "STRINGS.MOONO.TWEAKS.UI.NEEDS_CHOICE"
+msgid "NEEDS {0}: {1}"
+msgstr "{0}: {1} 필요"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.NEEDS_CHOICE_TIP"
+msgid "Needs {0} set to {1}."
+msgstr "{0} 옵션을 {1}(으)로 설정해야 합니다."
+
 msgctxt "STRINGS.MOONO.LAUNCHER.NEEDS_ROW"
 msgid "Needs {0}"
 msgstr "{0} 필요"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NEEDS_CHOICE"
+msgid "Needs {0} set to {1}"
+msgstr "{0}: {1} 필요"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_FOLDER"
+msgid "Game data folder"
+msgstr "게임 데이터 폴더"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_DEFAULT"
+msgid "Default"
+msgstr "기본값"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_LOCAL"
+msgid "Local app data"
+msgstr "로컬 앱 데이터"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_CUSTOM"
+msgid "Custom…"
+msgstr "사용자 지정…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_NOTE"
+msgid "This disables Steam Cloud for saves."
+msgstr "저장 파일의 Steam 클라우드가 꺼집니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_MISSING"
+msgid "This folder isn't there. Connect its drive, or choose another folder."
+msgstr "이 폴더가 없습니다. 드라이브를 연결하거나 다른 폴더를 고르세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_NOW_IN"
+msgid "Now in: {0}"
+msgstr "현재 위치: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_CHOSEN"
+msgid "Chosen: {0}"
+msgstr "선택: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_UNREADABLE"
+msgid "Moono can't read its record of the game data folder, {0} ({1}), so the game doesn't start. Choose the folder your game data is in and press Use this folder."
+msgstr "Moono가 게임 데이터 폴더 기록 {0}({1})을(를) 읽을 수 없어 게임을 시작하지 않습니다. 게임 데이터가 있는 폴더를 고르고 이 폴더 사용을 누르세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_PLAY_UNREADABLE"
+msgid "Choose the game data folder first: Moono can't read its record."
+msgstr "먼저 게임 데이터 폴더를 고르세요. Moono가 그 기록을 읽을 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_PLAY_MISSING"
+msgid "The game data folder isn't there. Connect its drive, or choose another folder."
+msgstr "게임 데이터 폴더가 없습니다. 드라이브를 연결하거나 다른 폴더를 고르세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.KEPT_FROM"
+msgid "From {0}"
+msgstr "원래 위치: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_FOLDER"
+msgid "Replaced game files · {0}"
+msgstr "교체된 게임 파일 · {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_FROM"
+msgid "Replaced in {0}"
+msgstr "교체된 위치: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_REPLACED_Q"
+msgid "Delete the replaced game files?"
+msgstr "교체된 게임 파일을 삭제할까요?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CANT_UNDO"
+msgid "This can't be undone."
+msgstr "되돌릴 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_OLD_FOLDER"
+msgid "Delete old folder"
+msgstr "이전 폴더 삭제"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.ONEDRIVE_KEPT"
+msgid "The old folder is in OneDrive, which keeps syncing it until you delete it."
+msgstr "이전 폴더는 OneDrive에 있어서 삭제할 때까지 계속 동기화됩니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_FOLDER_ALT"
+msgid "Use this folder switches to it as it is, without moving your current files."
+msgstr "이 폴더 사용은 현재 파일을 옮기지 않고 이 폴더를 그대로 사용하도록 전환합니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_LINE"
+msgid "Move files adds your current game data to it: {0} files, {1}."
+msgstr "파일 이동은 현재 게임 데이터를 이 폴더에 추가합니다: 파일 {0}개, {1}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_REPLACED"
+msgid "{0} files in {1} will be replaced by your current ones (kept in {2})."
+msgstr "{1}의 파일 {0}개가 현재 파일로 교체됩니다({2}에 보관)."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_REPLACED_ONE"
+msgid "1 file in {0} will be replaced by your current one (kept in {1})."
+msgstr "{0}의 파일 1개가 현재 파일로 교체됩니다({1}에 보관)."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_SAME"
+msgid "{0} files there are the same as yours and are skipped."
+msgstr "그곳의 파일 {0}개는 현재 파일과 같아서 건너뜁니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_SAME_ONE"
+msgid "1 file there is the same as yours and is skipped."
+msgstr "그곳의 파일 1개는 현재 파일과 같아서 건너뜁니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SWITCH_Q"
+msgid "{0} isn't there. Switch to {1}?"
+msgstr "{0}이(가) 없습니다. {1}(으)로 전환할까요?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_Q"
+msgid "Use {0} for the game data?"
+msgstr "{0}을(를) 게임 데이터에 사용할까요?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_UNREADABLE_LINE"
+msgid "The damaged record is kept as data-folder.json.unreadable."
+msgstr "손상된 기록은 data-folder.json.unreadable로 남겨 둡니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_HEADING"
+msgid "A game data folder move was cut short"
+msgstr "게임 데이터 폴더 이동이 중단되었습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_UNDONE"
+msgid "It was undone. Your game data stays in {0}."
+msgstr "이동을 되돌렸습니다. 게임 데이터는 {0}에 그대로 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_REPLACED_LEFT"
+msgid "Some files couldn't be put back. They are kept in {0}."
+msgstr "일부 파일을 되돌리지 못했습니다. {0}에 보관되어 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_FINISHED"
+msgid "It was finished. Your game data is now in {0}."
+msgstr "이동을 마쳤습니다. 게임 데이터는 이제 {0}에 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_UNREADABLE"
+msgid "Its record couldn't be read, so nothing was undone. Check the game data folder on the System page. The record is kept as {0}."
+msgstr "이동 기록을 읽을 수 없어 아무것도 되돌리지 않았습니다. 시스템 페이지에서 게임 데이터 폴더를 확인하세요. 기록은 {0}(으)로 남겨 두었습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_AT"
+msgid "{0} files that were there are kept in {1}."
+msgstr "그곳에 있던 파일 {0}개는 {1}에 보관되어 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_AT_ONE"
+msgid "1 file that was there is kept in {0}."
+msgstr "그곳에 있던 파일 1개는 {0}에 보관되어 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_SETTING_ASIDE"
+msgid "Setting the replaced files aside…"
+msgstr "교체할 파일을 옆으로 옮기는 중…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FILES"
+msgid "Move files"
+msgstr "파일 이동"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.KEPT_FOLDER"
+msgid "Old game data folder · {0}"
+msgstr "이전 게임 데이터 폴더 · {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE"
+msgid "Delete"
+msgstr "삭제"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_NAMED"
+msgid "Delete {0}"
+msgstr "{0} 삭제"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_KEPT_Q"
+msgid "Delete the old game data folder?"
+msgstr "이전 게임 데이터 폴더를 삭제할까요?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.COULDNT_DELETE"
+msgid "Couldn't delete: {0}"
+msgstr "삭제하지 못했습니다: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_GAME_RUNNING"
+msgid "The game is running. Close it to move its data."
+msgstr "게임이 실행 중입니다. 데이터를 옮기려면 게임을 닫으세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.WAIT_FOR_UPDATES"
+msgid "Wait for the mod updates to finish first."
+msgstr "모드 업데이트가 끝날 때까지 먼저 기다리세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_CHECKING"
+msgid "Checking the folders…"
+msgstr "폴더를 확인하는 중…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_Q"
+msgid "Move the game data to {0}?"
+msgstr "게임 데이터를 {0}(으)로 옮길까요?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.HAS_DATA"
+msgid "{0} already holds game data"
+msgstr "{0}에 이미 게임 데이터가 있습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_FOLDER"
+msgid "Use this folder"
+msgstr "이 폴더 사용"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_FOLDER_LINE"
+msgid "The game will use it as it is. Nothing is copied or merged."
+msgstr "게임이 이 폴더를 그대로 사용합니다. 아무것도 복사하거나 합치지 않습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_SIZE"
+msgid "{0} files, {1}."
+msgstr "파일 {0}개, {1}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_ONE"
+msgid "1 Steam Cloud colony becomes a local save. Steam will remove its cloud copy."
+msgstr "Steam 클라우드 콜로니 1개가 로컬 저장 파일이 됩니다. Steam이 클라우드 사본을 지웁니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_MANY"
+msgid "{0} Steam Cloud colonies become local saves. Steam will remove their cloud copies."
+msgstr "Steam 클라우드 콜로니 {0}개가 로컬 저장 파일이 됩니다. Steam이 클라우드 사본을 지웁니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.ONLINE_ONLY"
+msgid "Files stored only online will be downloaded."
+msgstr "온라인에만 저장된 파일은 다운로드됩니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.OLD_KEPT"
+msgid "The old folder is kept until you delete it."
+msgstr "이전 폴더는 삭제할 때까지 남아 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVING"
+msgid "Moving the game data…"
+msgstr "게임 데이터를 옮기는 중…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_PROGRESS"
+msgid "Copying {0} of {1}"
+msgstr "{1} 중 {0} 복사됨"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_VERIFYING"
+msgid "Checking the copy…"
+msgstr "사본을 확인하는 중…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_CONVERTING"
+msgid "Making the cloud colonies local…"
+msgstr "클라우드 콜로니를 로컬로 바꾸는 중…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_UNDOING"
+msgid "Undoing the move…"
+msgstr "이동을 되돌리는 중…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_DONE"
+msgid "The game data is now in {0}"
+msgstr "게임 데이터가 이제 {0}에 있습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_DONE_ONE"
+msgid "1 Steam Cloud colony is now a local save."
+msgstr "Steam 클라우드 콜로니 1개가 이제 로컬 저장 파일입니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_DONE_MANY"
+msgid "{0} Steam Cloud colonies are now local saves."
+msgstr "Steam 클라우드 콜로니 {0}개가 이제 로컬 저장 파일입니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.OLD_KEPT_AT"
+msgid "The old folder is kept as {0}. Delete it on the System page when you no longer need it."
+msgstr "이전 폴더는 {0}(으)로 남겨 두었습니다. 더 필요 없으면 시스템 페이지에서 삭제하세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FAILED_HEADING"
+msgid "Couldn't move the game data"
+msgstr "게임 데이터를 옮기지 못했습니다"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NOTHING_CHANGED"
+msgid "Nothing was changed."
+msgstr "아무것도 바뀌지 않았습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_CANCELED"
+msgid "The move was canceled."
+msgstr "이동을 취소했습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_SAME"
+msgid "The game data is already in {0}."
+msgstr "게임 데이터가 이미 {0}에 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_INSIDE"
+msgid "{0} is inside the current game data folder."
+msgstr "{0}은(는) 현재 게임 데이터 폴더 안에 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_HOLDS"
+msgid "{0} holds the current game data folder."
+msgstr "{0}에 현재 게임 데이터 폴더가 들어 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FORBIDDEN"
+msgid "{0} can't hold the game data: it's Moono's or the game's folder ({1})."
+msgstr "{0}에는 게임 데이터를 둘 수 없습니다: Moono나 게임의 폴더입니다({1})."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_LINK"
+msgid "{0} is a link or junction. Choose another folder."
+msgstr "{0}은(는) 링크나 정션입니다. 다른 폴더를 고르세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_HAS_LINK"
+msgid "{0} is a link or junction. Move it by hand first."
+msgstr "{0}은(는) 링크나 정션입니다. 먼저 직접 옮기세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NOT_EMPTY"
+msgid "{0} isn't empty."
+msgstr "{0}이(가) 비어 있지 않습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NO_DRIVE"
+msgid "{0} can't be reached."
+msgstr "{0}에 접근할 수 없습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NOT_WRITABLE"
+msgid "Moono can't write to {0}: {1}"
+msgstr "Moono가 {0}에 쓸 수 없습니다: {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NO_PERMISSIONS"
+msgid "{0} is on a drive with the {1} file system, which the sandbox can't use. Choose an NTFS drive."
+msgstr "{0}은(는) 파일 시스템이 {1}인 드라이브에 있어 샌드박스에서 쓸 수 없습니다. NTFS 드라이브를 고르세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_TOO_LONG"
+msgid "{0} is too long a path for the game's files. Choose a shorter one."
+msgstr "{0}은(는) 게임 파일에 쓰기에는 경로가 너무 깁니다. 더 짧은 경로를 고르세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NO_SPACE"
+msgid "{0} needs {1} free, and its drive has {2}."
+msgstr "{0}에는 {1}의 여유 공간이 필요한데, 드라이브에는 {2}만 있습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_LOCKED"
+msgid "{0} is in use by another program. Close it and try again."
+msgstr "{0}을(를) 다른 프로그램이 사용 중입니다. 그 프로그램을 닫고 다시 시도하세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_DISK_FULL"
+msgid "The drive filled up while copying {0}."
+msgstr "{0}을(를) 복사하는 중에 드라이브가 가득 찼습니다."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_ONLINE"
+msgid "{0} is stored online only and couldn't be downloaded. Start OneDrive (or your cloud app) and try again."
+msgstr "{0}은(는) 온라인에만 저장되어 있어 다운로드하지 못했습니다. OneDrive(또는 사용하는 클라우드 앱)를 실행하고 다시 시도하세요."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FAILED"
+msgid "Couldn't copy {0}: {1}"
+msgstr "{0}을(를) 복사하지 못했습니다: {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_VERIFY"
+msgid "The copy of {0} doesn't match the original."
+msgstr "{0}의 사본이 원본과 다릅니다."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_MISSING"
+msgid "The game data folder {0} isn't there. Connect its drive, or choose another folder on the Moono launcher's System page."
+msgstr "게임 데이터 폴더 {0}이(가) 없습니다. 드라이브를 연결하거나 Moono 런처의 시스템 페이지에서 다른 폴더를 고르세요."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_UNREADABLE"
+msgid "Moono can't read its record of the game data folder, {0} ({1}), so it doesn't know where your saves are. Choose the game data folder on the Moono launcher's System page."
+msgstr "Moono가 게임 데이터 폴더 기록 {0}({1})을(를) 읽을 수 없어 저장 파일이 어디 있는지 알 수 없습니다. Moono 런처의 시스템 페이지에서 게임 데이터 폴더를 고르세요."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_OLD_VERSION"
+msgid "Moono {0} is older than the game data folder setting and would not use {1}. Moono {2} plays instead. Set the game data folder back to Default to use {0}."
+msgstr "Moono {0}은(는) 게임 데이터 폴더 설정보다 오래되어 {1}을(를) 사용하지 않습니다. 대신 Moono {2}이(가) 실행됩니다. {0}을(를) 사용하려면 게임 데이터 폴더를 기본값으로 되돌리세요."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_NO_VERSION"
+msgid "Moono {0}, the version for this game update, is older than the game data folder setting and would not use {1}, so the game doesn't start. Switch the game back to its current update in Steam, set the game data folder back to Default on the Moono launcher's System page, then switch again."
+msgstr "이 게임 업데이트용 버전인 Moono {0}은(는) 게임 데이터 폴더 설정보다 오래되어 {1}을(를) 사용하지 않으므로 게임이 시작되지 않습니다. Steam에서 게임을 현재 업데이트로 되돌리고, Moono 런처의 시스템 페이지에서 게임 데이터 폴더를 기본값으로 되돌린 뒤 다시 전환하세요."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DARK_TITLE_BAR.TITLE"
+msgid "Dark title bar"
+msgstr "어두운 제목 표시줄"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DARK_TITLE_BAR.EFFECT"
+msgid "The game window's title bar matches the game's dark colors."
+msgstr "게임 창의 제목 표시줄을 게임의 어두운 색에 맞춥니다."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DARK_TITLE_BAR.DETAIL"
+msgid "Windows only, when the game is in a window. Off: Windows' own title bar, as in the original."
+msgstr "Windows 전용이며 창 모드에서만 적용됩니다. 끔: 원본처럼 Windows 기본 제목 표시줄."

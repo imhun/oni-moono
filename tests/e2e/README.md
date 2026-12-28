@@ -223,7 +223,8 @@ tweaks_menu: true                # ours keeps the main menu's Moono Tweaks butto
 game_tweaks: [brain-rate]        # ours runs with these `--game-tweak` values after E2E_GAME_TWEAKS's
 env: {ONI_TWEAK_VERIFY: "1"}     # ours runs with these in its environment (ONI_TWEAK_SETTINGS: "1":
                                  # no --game-tweak at all, the tweaks as a player has them); the
-                                 # original gets its ONI_MOONO_LOADER_* ones (the loader's test hook)
+                                 # original gets its ONI_MOONO_LOADER_* ones (the loader's test hook);
+                                 # `$ONI_RUN_HOME` in a value is the player's run home
 ours_needs: {"OniMoono:moono_crash_install": "Moono's own executable"}   # ours is skipped, with
                                  # this reason, when the file is not beside our release host
                                  # (FILE:TEXT: or does not hold TEXT)
@@ -240,6 +241,10 @@ game_settings: {autoResumeGame: true}   # the copy's settings.yml (the game's de
                                  # runner waits for that colony (save-quit-to-menu-autoresume.yaml)
 extra_saves: [terra-wide]        # more colonies in the profile: fixtures/NAME.sav (and NAME.png)
                                  # as save_files/NAME/NAME.sav, for the Load screen
+data_folder: {start: elsewhere, default: {kplayerprefs.yaml: "strings: {}\n"}}   # ours: the game
+                                 # data starts in RUN_HOME/elsewhere/Klei/OxygenNotIncluded, recorded
+                                 # as the launcher's game data folder; the default folder holds only
+                                 # `default`'s files (launcher-data-folder-merge.yaml)
 resumes: true                    # the start loads a colony by itself (the launcher's Continue or
                                  # Load): its Duplicants and load dialogs are waited for first
 retired_colonies: [retired-chart-colony]   # Colony Summary entries: fixtures/NAME.json as
@@ -427,6 +432,7 @@ colony's frame rate would autorepeat). E2eDriver's key log (`driver: {keys.log: 
     "selected:MinionIdentity.GetComponent<Traits>": {contains: QuickLearner}
     "file:blueprints/e2e.blueprint": exists         # file:PATH, in the run's profile (no driver)
     "file:mods/config/Mod/presets": ">= 1"           # a folder reads as its count of entries
+    "file:../OxygenNotIncluded.replaced-*/kplayerprefs.yaml": exists   # `*`: the first match, as glob
     "mass:debris": {save_as: before}                # remember a value...
 - expect_state: {"mass:debris": ">= 0.95 * before"} # ...and compare with it later
 - expect_state: {"Research.Instance.queuedTech.Count": "== original"}   # the original's value here
@@ -524,8 +530,7 @@ step. The original run itself records it and passes.
   OniMcp. It records the crop rect (the element's `ui.find` rect) and mask rects (UI paths, or
   screen rects `[x, y, w, h]`) beside the shot. At the main menu and its screens (no colony),
   where OniMcp takes no screenshot, it reads the lane's display instead (XGetImage of the
-  root window, a frame later). Ours draws BRUTAL's credit tile (IMGUI) beside the main menu's
-  news tiles: mask it in a main menu shot (`[998, 322, 264, 194]`, above the last tile at 1280x720).
+  root window, a frame later).
   `pointer: stay` leaves the pointer where the last step put it, for UI that reacts to the
   pointer leaving it: a building's card (ProductInfoScreen) hides its requirements, effects and
   description when the pointer leaves the build menu, and whether a shot after the move catches
@@ -638,6 +643,12 @@ it finds mods that work in ours but not in the sandbox, because they write outsi
 folders, make their own network calls, start programs, or open pages and folders. On Linux and
 on Windows (`scripts/e2e-windows/run.py --sandbox standard SPEC`); not on macOS.
 
+Mod specs (`tests/e2e/mods/`) play ours in the sandbox at `standard` when neither says
+otherwise: mod compatibility is judged there. `--sandbox off` (or `E2E_SANDBOX=off`) plays them
+outside it, and a mod spec that alters the install plays outside it on its own. Every other spec
+plays outside the sandbox unless asked, as players do by default. `scripts/mod-sweep.py` does
+the same with its own `--sandbox LEVEL` (default `standard`).
+
 - **No port.** The sandboxed game can't listen on one, so OniMcp and E2eDriver answer through
   the sandbox's launcher, whose standard input and output the runner owns (the e2e tunnel,
   [SANDBOX.md](../../docs/SANDBOX.md#the-e2e-tunnel)). The player's log is its standard error,
@@ -645,7 +656,8 @@ on Windows (`scripts/e2e-windows/run.py --sandbox standard SPEC`); not on macOS.
 - **The install.** e2e's install links its files to the game's and the DLC's downloads, and the
   sandbox follows no link out of the game's folder: the lane plays a folder of hard links to them
   (`out/e2e/.sandbox-game/`, made once). A spec that alters the install (`blocked_plugins`,
-  `stray_plugins`, `game_settings`) isn't run in the lane.
+  `stray_plugins`, `game_settings`) isn't run in the lane: asked for with `--sandbox`, it fails;
+  a mod spec's default leaves it outside the sandbox.
 - **What differs.** Pages and folders the game opens are checked by the launcher and never shown;
   on Linux the launcher writes those that pass to `opened-urls.txt` (`ONI_TEST_SANDBOX_OPENED`),
   as the stand-in opener does (on Windows the file stays empty). Only Moono's `ONI_*` variables
@@ -658,7 +670,8 @@ on Windows (`scripts/e2e-windows/run.py --sandbox standard SPEC`); not on macOS.
   invocation's original run. With `--record`, those runs go under `runs.sandbox` (with their
   level) and `runs.sandbox_original`, and the record gets `sandbox: {level, verdict, why,
   updated, commit, mod_dlls}`, played once. The spec's runs, verdict, date and commit stay its
-  unsandboxed ones.
+  unsandboxed ones. A mod spec recorded in the sandbox alone has no runs of ours outside it:
+  `scripts/modtable.py` takes its sandbox verdict and says where it played.
 
 ## Mod specs and fixtures
 

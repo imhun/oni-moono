@@ -1,4 +1,4 @@
-<!-- translated from README.md blob 24ce310bb5dfc69225d5ff64de1d9d3f57457319 -->
+<!-- translated from README.md blob 0bb4067279f151444138bba524f735fd82d23e79 -->
 # Moono
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | Português (Brasil) | [日本語](README.ja.md) | [Français](README.fr.md) | [Español](README.es.md) | [Tiếng Việt](README.vi.md)
@@ -10,12 +10,14 @@ quadros do original ([Desempenho](#desempenho)).
 <p align="center"><img src="docs/images/moo-comet.webp" alt="Um Muu Gasoso caindo como cometa" height="240"></p>
 
 Fiz isto mais por diversão, para ver até onde o desempenho do Oxygen Not Included pode ir num
-runtime .NET moderno (CoreCLR). Eu tinha essa ideia havia um tempo, mas nenhum dos renderizadores
-em C# que existiam me trazia alegria. Quando o [BRUTAL](https://github.com/ahwootech/BRUTAL) virou
-código aberto, pareceu uma boa desculpa para testar um brinquedo novo e sexy.
+runtime .NET moderno (CoreCLR).
 
 O Moono roda as DLLs originais da Klei, corrigidas no carregamento onde o Mono e o .NET
 [diferem](docs/ARCHITECTURE.md). Tudo o que elas precisam da Unity foi reimplementado aqui.
+
+Além do desempenho, o Moono traz recursos de plataforma que o original não tem: uma sandbox de
+segurança opcional que limita quais arquivos, programas e sites os mods podem acessar, um launcher
+próprio e um gerenciador de mods integrado.
 
 ## Instalação
 
@@ -252,9 +254,52 @@ O Moono também acelera parte do código do jogo. A maioria dos ajustes não mud
 vem ligada por padrão; cinco mudam, e vêm desligados. Ative ou desative em **Moono Tweaks** no
 menu principal. Lista completa: [docs/TWEAKS.md](docs/TWEAKS.md).
 
-![O menu principal com o botão Moono Tweaks abaixo de Mods](docs/images/main-menu.png)
+![O menu principal com o botão Moono Tweaks abaixo de Mods](docs/images/main-menu.webp)
 
-<p align="center"><img src="docs/images/moono-tweaks.png" alt="A tela do Moono Tweaks, uma lista de ajustes com caixas de seleção"></p>
+<p align="center"><img src="docs/images/moono-tweaks.webp" alt="A tela do Moono Tweaks, uma lista de ajustes com caixas de seleção"></p>
+
+## Launcher
+
+O Moono tem um launcher opcional, uma janela que abre antes do jogo. Nele você pode:
+
+- iniciar o jogo, continuar sua última colônia ou carregar outro save
+- ligar e desligar mods, mudar suas configurações e ver quais têm atualizações
+- escolher quando os mods atualizam: no jogo como de costume, antes de ele começar ou
+  manualmente
+- adicionar mods da Workshop ou do GitHub, e voltar um mod para uma versão anterior que o
+  launcher guardou
+- ler a análise de segurança do [onimaxxing](https://onimaxxing.com) sobre um mod da Workshop
+- mudar as configurações gráficas e os ajustes
+
+Ele vem desligado por padrão. Para ligar, abra **Moono Tweaks** no menu principal e ative
+**Usar o launcher do Moono** em Sistema. Mais em [docs/LAUNCHER.md](docs/LAUNCHER.md).
+
+![A página Play do launcher: a última colônia com Play, Continue e Load, duas atualizações de mods e um site recusado](docs/images/launcher-play.webp)
+
+![A página Mods do launcher: uma lista de mods com suas atualizações, e os detalhes e a análise de segurança do mod escolhido](docs/images/launcher-mods.webp)
+
+![A página Simulation do launcher: ajustes com um botão cada, o que fazem e o que melhoram](docs/images/launcher-tweaks.webp)
+
+## Sandbox de segurança
+
+Os mods de Oxygen Not Included são inseguros por natureza, pois podem fazer no seu computador
+tudo o que o jogo pode. Isso significa que um mod malicioso pode baixar e executar código de um
+servidor remoto e aprontar todo tipo de coisa, como roubar tokens de login para se passar por
+você ou criptografar seus arquivos pessoais (ransomware). Um mod com falhas de segurança também
+pode expor seu sistema a estranhos na internet.
+
+O sandbox de segurança opcional impede que o jogo inicie outros programas e acesse arquivos
+fora das pastas do jogo, e restringe o acesso dele à internet. O nível define quais sites o
+jogo pode acessar:
+
+- **Relaxed**: qualquer site
+- **Standard**: os sites do jogo, os que os mods costumam usar e os que você permitir
+- **Strict**: os sites do jogo e os que você permitir
+
+A página Sandbox do launcher mostra, por mod, o que foi recusado na última semana, com um botão
+para permitir.
+
+![A página Sandbox do launcher: os quatro níveis, o que foi recusado recentemente, e as URLs e pastas permitidas](docs/images/launcher-sandbox.webp)
 
 ## Compatibilidade de saves
 
@@ -275,7 +320,7 @@ um mod quebrar, [abra uma issue](#problemas) com o seu log.
 Talvez. Na era dos agentes, o protótipo inicial levou cerca de 5 dias, então não é a tarefa
 impossível que talvez parecesse antes.
 
-Mas a maior parte dos ganhos vem do próprio CoreCLR, que a mudança da Unity 7 para o CoreCLR
+Mas parte dos ganhos vem do próprio CoreCLR, que a mudança da Unity 7 para o CoreCLR
 também deve trazer ao jogo original, algum dia (isso está no território do Soon™ há anos).
 
 Além disso, isto reconstrói só o que o jogo precisa para rodar. Tudo o que o fluxo de
@@ -286,13 +331,10 @@ desenvolvimento da Klei precisa da Unity se perderia:
 - as ferramentas de profiling e depuração
 - o conhecimento geral, acumulado, de como a Unity se comporta
 
-Então eu só consideraria algo assim a sério se o runtime CoreCLR da Unity 7 não chegar perto
-dos mesmos números.
-
 Os ajustes opcionais são outra história. São otimizações em potencial que provavelmente também
 valem para o jogo original. Mas eu não as medi lá, e os ganhos podem ser diferentes no Mono. Os
-ganhos do lado do motor provavelmente não podem ser levados para o jogo original, já que isso
-exigiria compilar a Unity a partir do código-fonte.
+ganhos do lado do motor não podem ser levados para o player da Unity: isso exigiria uma
+reimplementação considerável, de escopo parecido com o do Moono.
 
 ## Contribuindo
 
@@ -322,7 +364,6 @@ de `~`. Com o Steam via Flatpak, `~/.config/` vira `~/.var/app/com.valvesoftware
 
 Todos os direitos reservados.
 
-Feito sobre o [BRUTAL](https://github.com/ahwootech/BRUTAL), Copyright (c) 2024 Ahwoo Limited.
 Oxygen Not Included é © Klei Entertainment. O Moono não é oficial e não tem afiliação com nem
 endosso da Klei Entertainment, da Unity Technologies ou do projeto Mono.
 

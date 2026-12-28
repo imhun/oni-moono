@@ -1,4 +1,4 @@
-<!-- translated from README.md blob 24ce310bb5dfc69225d5ff64de1d9d3f57457319 -->
+<!-- translated from README.md blob 0bb4067279f151444138bba524f735fd82d23e79 -->
 # Moono
 
 [English](README.md) | [简体中文](README.zh-CN.md) | 한국어 | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Español](README.es.md) | [Tiếng Việt](README.vi.md)
@@ -10,12 +10,13 @@ Claude가 한 땀 한 땀 장인 정신으로 빚었습니다. 후반부 콜로�
 <p align="center"><img src="docs/images/moo-comet.webp" alt="혜성이 되어 떨어지는 가스질 음메" height="240"></p>
 
 대부분 재미로 했습니다. 최신 .NET 런타임(CoreCLR)에서 Oxygen Not Included의 성능이 어디까지
-갈 수 있는지 보고 싶었거든요. 한동안 생각만 하던 아이디어였지만, 기존 C# 렌더러 중 어느 것도
-설레지 않았습니다. 그러다 [BRUTAL](https://github.com/ahwootech/BRUTAL)이 오픈 소스가 되면서,
-섹시한 새 장난감을 써 볼 좋은 핑계가 생겼습니다.
+갈 수 있는지 보고 싶었거든요.
 
 Moono는 Klei의 원본 DLL을 그대로 실행하고, Mono와 .NET이 [다른](docs/ARCHITECTURE.md) 부분만
 로드할 때 패치합니다. 이 DLL들이 Unity에 기대는 것은 모두 여기서 새로 구현했습니다.
+
+성능 말고도 Moono는 원본에 없는 플랫폼 기능을 더합니다. 모드가 접근할 수 있는 파일, 프로그램,
+웹사이트를 제한하는 보안 샌드박스(선택 사항), 전용 런처, 통합 모드 관리자입니다.
 
 ## 설치
 
@@ -244,9 +245,46 @@ Moono는 게임 코드 일부도 빠르게 합니다. 대부분의 조정은 게
 켜져 있고, 게임플레이를 바꾸는 다섯 개는 꺼져 있습니다. 메인 메뉴의 **Moono Tweaks**에서 켜고 끌
 수 있습니다. 전체 목록: [docs/TWEAKS.md](docs/TWEAKS.md).
 
-![모드 아래에 Moono Tweaks 버튼이 있는 메인 메뉴](docs/images/main-menu.png)
+![모드 아래에 Moono Tweaks 버튼이 있는 메인 메뉴](docs/images/main-menu.webp)
 
-<p align="center"><img src="docs/images/moono-tweaks.png" alt="체크박스가 달린 조정 목록이 있는 Moono Tweaks 화면"></p>
+<p align="center"><img src="docs/images/moono-tweaks.webp" alt="체크박스가 달린 조정 목록이 있는 Moono Tweaks 화면"></p>
+
+## 런처
+
+Moono에는 게임 전에 열리는 창인 런처가 있습니다(선택 사항). 런처에서는 다음을 할 수 있습니다:
+
+- 게임 시작, 마지막 콜로니 이어하기, 다른 저장 파일 불러오기
+- 모드를 켜고 끄기, 모드 설정 바꾸기, 업데이트가 있는 모드 확인하기
+- 모드를 언제 업데이트할지 고르기: 평소처럼 게임 안에서, 게임 시작 전에, 또는 직접
+- 창작마당이나 GitHub에서 모드를 추가하고, 런처가 보관해 둔 이전 버전으로 되돌리기
+- 창작마당 모드에 대한 [onimaxxing](https://onimaxxing.com)의 보안 분석 읽기
+- 그래픽 설정과 조정 바꾸기
+
+기본으로 꺼져 있습니다. 켜려면 메인 메뉴에서 **Moono Tweaks**를 열고 시스템 아래의 **Moono 런처 사용**을 켜세요. 자세한 내용은
+[docs/LAUNCHER.md](docs/LAUNCHER.md)에 있습니다.
+
+![런처의 Play 페이지: 마지막 콜로니와 Play, Continue, Load 버튼, 모드 업데이트 2개, 거부된 웹사이트 1개](docs/images/launcher-play.webp)
+
+![런처의 Mods 페이지: 모드와 업데이트 목록, 선택한 모드의 세부 정보와 보안 분석](docs/images/launcher-mods.webp)
+
+![런처의 Simulation 페이지: 스위치가 달린 조정 항목과 각각의 내용과 효과](docs/images/launcher-tweaks.webp)
+
+## 보안 샌드박스
+
+Oxygen Not Included의 모드는 게임이 할 수 있는 일이라면 컴퓨터에서 무엇이든 할 수 있으므로 본질적으로 안전하지 않습니다. 즉 악성 모드는 원격 서버에서
+코드를 내려받아 실행하고, 로그인 토큰을 빼돌려 나를 사칭하거나 개인 파일을 암호화하는(랜섬웨어) 등 온갖 나쁜 짓을 할 수 있습니다. 보안 결함이 있는 모드도 시스템을
+온라인의 낯선 사람에게 노출할 수 있습니다.
+
+선택 사항인 보안 샌드박스는 게임이 다른 프로그램을 실행하거나 게임 폴더 밖의 파일에 접근하지 못하게 하고, 인터넷 접근을 제한합니다. 게임이 접근할 수 있는 웹사이트는
+단계에 따라 정해집니다:
+
+- **Relaxed**: 모든 웹사이트
+- **Standard**: 게임의 사이트, 모드가 흔히 쓰는 사이트, 직접 허용한 사이트
+- **Strict**: 게임의 사이트와 직접 허용한 사이트
+
+런처의 Sandbox 페이지에는 지난 한 주 동안 거부된 것이 모드별로 표시되고, 버튼으로 허용할 수 있습니다.
+
+![런처의 Sandbox 페이지: 네 가지 단계, 최근 거부된 것, 허용한 URL과 폴더](docs/images/launcher-sandbox.webp)
 
 ## 저장 파일 호환성
 
@@ -267,7 +305,7 @@ Moono는 게임 코드 일부도 빠르게 합니다. 대부분의 조정은 게
 아마도요. 에이전트의 시대에 첫 프로토타입은 5일 정도 걸렸으니, 예전에 보였을 법한 넘을 수 없는
 과제는 아닙니다.
 
-하지만 이득의 대부분은 CoreCLR 자체에서 나오고, Unity 7의 CoreCLR 전환이 언젠가는 원본 게임에도
+하지만 이득의 일부는 CoreCLR 자체에서 나오고, Unity 7의 CoreCLR 전환이 언젠가는 원본 게임에도
 이를 가져다줄 것입니다(몇 년째 Soon™ 상태이긴 하지만요).
 
 게다가 이 프로젝트는 게임을 실행하는 데 필요한 것만 다시 만듭니다. Klei의 개발 작업 흐름이
@@ -278,12 +316,9 @@ Unity에 기대는 것은 모두 잃게 됩니다:
 - 프로파일링과 디버깅 도구
 - Unity가 어떻게 동작하는지에 대해 쌓여 온 전반적인 지식
 
-그래서 저라면 Unity 7의 CoreCLR 런타임이 비슷한 수치에 가까이 가지 못할 때만 이런 방식을 진지하게
-검토할 것 같습니다.
-
 선택 사항인 조정은 이야기가 다릅니다. 이것들은 원본 게임에도 적용될 가능성이 높은 최적화
 후보입니다. 다만 원본에서 측정해 보지는 않았고, Mono에서는 이득이 다를 수 있습니다. 엔진 쪽 이득은
-Unity를 소스에서 빌드해야 하므로 원본 게임에 이식하기는 아마 불가능할 것입니다.
+Unity 플레이어에 이식할 수 없으며, Moono와 비슷한 규모의 대대적인 재구현이 필요합니다.
 
 ## 기여
 
@@ -313,7 +348,6 @@ Flatpak Steam에서는 `~/.config/`가 `~/.var/app/com.valvesoftware.Steam/confi
 
 모든 권리를 보유합니다.
 
-[BRUTAL](https://github.com/ahwootech/BRUTAL)을 기반으로 만들었습니다. Copyright (c) 2024 Ahwoo Limited.
 Oxygen Not Included는 © Klei Entertainment입니다. Moono는 비공식 프로젝트이며, Klei Entertainment,
 Unity Technologies, Mono 프로젝트와 제휴하거나 그들의 보증을 받지 않았습니다.
 

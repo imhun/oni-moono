@@ -55,7 +55,7 @@ Options:
 - `--timeout DUR`, `--expect DUR`, `--label TEXT`
 - `--after ID` (`--after-ok`)
 - `--script FILE` (runs a copy kept in the job folder, so a wiped scratchpad loses nothing)
-- `--env NAME`, `--heartbeat DUR`, `--retry-on-lost`, `--keep-home`, `--budget-ok WHY`
+- `--env NAME`, `--heartbeat DUR`, `--retry-on-lost`, `--keep-home`, `--monitor N`, `--budget-ok WHY`
 
 `RUNQ_LEVEL`, `RUNQ_OWNER`, `RUNQ_TIMEOUT` and `RUNQ_EXPECT` in the environment stand in for the
 options (`RUNQ_TIMEOUT` and `RUNQ_EXPECT` win over a script's own estimate).
@@ -114,8 +114,10 @@ Windows slot, one perf slot.
   `runq hold windows [--for 3h]` keeps every job that needs the Windows slot from starting until
   `runq release windows` or the hold expires (`runq status` shows the hold). A job held back
   either way waits holding nothing, and others run meanwhile. The user is in ONI when a game of
-  theirs runs: one started from a Steam library or Moono's own install,
-  `%LOCALAPPDATA%\oni-moono`, with no test run home. Steam's RunningAppID counts for nothing, as
+  theirs runs: one started from a Steam library, Moono's own install (`%LOCALAPPDATA%\oni-moono`)
+  or their Downloads folder (a test build), with no test run home. Moono's launcher alone doesn't
+  count: a player that hasn't loaded the game's sound or simulation library a minute after its
+  start, with no game under it. Steam's RunningAppID counts for nothing, as
   test games set it and it outlives them.
 - **Background games.** Games run from the folders in `background_game_paths` (by default
   onimaxxing's copies under `E:\Development\`: TestingNotIncluded, SimNotIncluded,
@@ -150,7 +152,7 @@ More is refused with exit 75 and the forecast; ask the user, then pass `--budget
   slice's memory cap). The daemon starts the command, not the caller's shell. The command runs
   in the caller's working folder with the caller's environment filtered:
   - These stay: `PATH`, `HOME`, `LANG`, `DOTNET_*`, `E2E_*`, `QA_*`, `ONI_*`, `ALLOC_*`,
-    `MESA_*`, `GALLIUM_DRIVER`, `WSLENV`, the proxy variables (`http_proxy`, `HTTPS_PROXY`,
+    `PROBE_*`, `MESA_*`, `GALLIUM_DRIVER`, `WSLENV`, the proxy variables (`http_proxy`, `HTTPS_PROXY`,
     `no_proxy` and the rest) and a few more. `job.json` and `env.json` hold their values, so
     runq writes them readable by the user alone.
   - These go: `DISPLAY`, `WAYLAND_DISPLAY`, `PULSE_SERVER` and SSH agents.
@@ -170,7 +172,13 @@ More is refused with exit 75 and the forecast; ask the user, then pass `--budget
 - With the Windows slot:
   - `%TEMP%\oni-runq\ID\stage` (`ONI_WIN_STAGE`, where `run-windows.sh` stages the host) and
     `%TEMP%\oni-runq\ID\home` (`ONI_RUN_HOME`, unless the caller set its own), the run home's
-    volume settings at 0, and `ONI_WIN_MONITOR=2` whatever the caller set.
+    volume settings at 0, and `ONI_WIN_MONITOR=2` whatever the caller set. The volumes go in the
+    game data folder the run home's launcher records (`AppData\Local\oni-moono\data-folder.json`),
+    else Documents'; with a record that can't be read or names a missing folder, nowhere, so
+    the default never gets game data a test didn't put there.
+  - `--monitor N` puts one job on monitor N in place of 2: its `ONI_WIN_MONITOR`, and the
+    monitor its games must be on. Only for runs the user allowed there; `runq show` has it as
+    `monitor`.
   - When the job ends, its game is killed by its run home (never by process name) and the
     folder is removed (`--keep-home` keeps it).
   - A job's own games (run from, or naming, its stage or run home) are recorded and killed with

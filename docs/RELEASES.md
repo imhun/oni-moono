@@ -336,7 +336,8 @@ The Workshop page's description is `ci/workshop/description.bbcode` (Steam's BBC
 if present, stands for the item's ID).
 
 - **Edit the file, never the Steam page.** Steam keeps no history of descriptions.
-  `workshop-upload.yml` uploads master's copy with every item
+  `workshop-upload.yml` uploads master's copy with an item when it differs from the live
+  description, and leaves the description out of the VDF otherwise
   ([WORKSHOP-UPLOAD.md](WORKSHOP-UPLOAD.md)).
 - **Escaping.** steamcmd reads the VDF raw. It does not unescape backslashes, so `\\` would show
   doubled, and a double quote can't be written at all (`scripts/workshop-upload.py` refuses
@@ -457,7 +458,7 @@ How close the builds are to reproducible, as checked on the first dry run (2026-
   and no debug information, so they hold no timestamps or paths, and neither embeds the commit.
 - **CI builds the Windows native code with a pinned MSVC toolset.** `stub.lock`'s `msvc` line
   (14.44.35207, Visual Studio 2022 17.14's) is the toolset `build.yml`'s Windows job selects for
-  `OniMoono.exe`, `OniMoonoHost.dll`, `OniMoonoWer.dll`, `vma.dll` and `shaderc_shared.dll`
+  `OniMoono.exe`, `OniMoonoHost.dll`, `OniMoonoWer.dll` and the native libraries
   (`MOONO_MSVC_PIN=1`: `vcvars64.bat -vcvars_ver=VERSION`). The build fails when the runner lacks
   it, rather than using another. The job's summary and the draft's notes name it. The pin
   doesn't cover the Windows SDK: the stub links its static UCRT, `kernel32.lib` and `user32.lib`,

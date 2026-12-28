@@ -28,6 +28,10 @@ namespace OniMoono.Host.Sandbox.Steam
         ulong ConnectionPeer(uint connection);
         /// The listen socket a connection came in on (0: one the game opened itself).
         uint ConnectionListenSocket(uint connection);
+        /// Whether one of the player's Steam friends is in `lobby` now (their game's lobby).
+        bool FriendInLobby(ulong lobby);
+        /// What ISteamApps::GetLaunchCommandLine gives (a `steam://run` start's), or null.
+        string? LaunchCommandLine();
     }
 
     /// The broker's checks (docs/SANDBOX.md, "Steam"), outside the sandbox where the game can't
@@ -55,8 +59,11 @@ namespace OniMoono.Host.Sandbox.Steam
         public IReadOnlyList<string> WorkshopRoots = [];
         /// The pages the game may open (the policy's openHosts).
         public Func<IEnumerable<string>> OpenEntries = () => [];
-        /// The policy allows public lobbies.
+        /// The policy allows public lobbies, and joining any lobby (`"steamPublicLobbies": true`).
         public bool PublicLobbies { get; set; }
+        /// The game's command line after its executable (Options.GameArguments): Steam starts
+        /// a friend's game with `+connect_lobby ID` on it.
+        public IReadOnlyList<string> LaunchArguments = [];
         public Action<string> Log = _ => { };
         public Func<DateTime> Now = () => DateTime.UtcNow;
         /// Where the broker has Steam download a file the game asked for (UGCDownloadToLocation),
@@ -80,9 +87,15 @@ namespace OniMoono.Host.Sandbox.Steam
         public readonly Dictionary<uint, uint> ConnectionGroup = new();
         /// The channels the game reads Steam's peer-to-peer packets on.
         public readonly HashSet<int> P2PChannels = new();
+        /// The channels the game reads ISteamNetworkingMessages' messages on (any int; at most
+        /// MostUserChannels of them).
+        public readonly HashSet<int> UserChannels = new();
         /// The Workshop items the game subscribed to (allowed), for the question before a looser
         /// level (SandboxSubscriptions).
         public readonly List<ulong> Subscribed = new();
+        /// The lobbies the game may join besides its friends' (docs/SANDBOX.md, "Steam"): the ones
+        /// it made or entered, and those Steam handed it from the player's invites and joins.
+        public readonly HashSet<ulong> Joinable = new();
         /// Steam Input started by the game (the broker then runs its frames).
         public bool InputStarted;
         /// Downloads to a location: the call -> (the staged file, where the game wants it).
@@ -94,7 +107,7 @@ namespace OniMoono.Host.Sandbox.Steam
 
         public const int OniApp = 457140;
         public const int MostLobbyMembers = 250, MostQueryItems = 1000, MostChannel = 255, MostUnreliable = 1200, MostReliable = 1 << 20,
-            MostMessage = 512 * 1024, MostLobbyKey = 255, MostLobbyValue = 8192, MostPresenceKey = 64, MostPresenceValue = 256;
+            MostMessage = 512 * 1024, MostLobbyKey = 255, MostLobbyValue = 8192, MostPresenceKey = 64, MostPresenceValue = 256, MostUserChannels = 64;
 
         /// The check before export `call.Def.Name`, or null when it has none (a `forward` export).
         public string? Check(SteamWire.Call call) => before.TryGetValue(call.Def.Name, out var check) ? check(this, call) : null;
@@ -127,9 +140,60 @@ namespace OniMoono.Host.Sandbox.Steam
             return false;
         }
 
+        /// One of the game's connections, or one arriving on a listen socket the game opened (not
+        /// yet accepted: the game reads its state, sets its poll group or closes it to refuse it).
+        /// An unknown handle reads as socket 0, which the game never has.
+        string? ConnectionOrIncoming(uint conn)
+        {
+            if (Connections.Contains(conn)) return null;
+            uint socket = Live.ConnectionListenSocket(conn);
+            return socket != 0 && ListenSockets.Contains(socket) ? null : "not one of the game's connections";
+        }
+
         string? LobbyIn(ulong lobby) => Lobbies.Contains(lobby) ? null : "not a lobby the game is in";
         string? LobbyOwned(ulong lobby) => !Lobbies.Contains(lobby) ? "not a lobby the game is in" : Live.LobbyOwner(lobby) != Live.Me ? "not a lobby the game owns" : null;
         string? AppAllowed(uint app) => Live.Apps().Contains(app) ? null : $"app {app} is not the game or one of its DLCs";
+
+        /// The lobby a command line or a rich presence "connect" names (`+connect_lobby ID`), or 0.
+        internal static ulong ConnectLobby(IEnumerable<string> words)
+        {
+            bool next = false;
+            foreach (var word in words)
+            {
+                if (next) return ulong.TryParse(word, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : 0;
+                next = word == "+connect_lobby";
+            }
+            return 0;
+        }
+
+        internal static ulong ConnectLobby(string? line) => line == null ? 0 : ConnectLobby(line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        /// JoinLobby: a lobby the game made or entered, one Steam handed it from an invite or a
+        /// join (GameLobbyJoinRequested_t, GameRichPresenceJoinRequested_t, `+connect_lobby` on
+        /// the game's command line), or one a friend is in now. Any with the policy's
+        /// `"steamPublicLobbies": true` (lobby browsers).
+        string? MayJoin(ulong lobby)
+        {
+            if (PublicLobbies || lobby == 0) return null;
+            lock (Joinable)
+                if (Joinable.Contains(lobby)) return null;
+            if (ConnectLobby(LaunchArguments) == lobby || ConnectLobby(Live.LaunchCommandLine()) == lobby || Live.FriendInLobby(lobby)) return null;
+            return $"lobby {lobby} is not one a friend is in or invited the player to (the policy's \"steamPublicLobbies\": true allows any)";
+        }
+
+        /// The call result and callback a refused call still gets, so the game isn't left
+        /// waiting: JoinLobby's LobbyEnter_t (504), its answer k_EChatRoomEnterResponseNotAllowed.
+        public static (int Id, byte[] Data)? RefusedResult(SteamWire.Call call) =>
+            call.Def.Name == "SteamAPI_ISteamMatchmaking_JoinLobby" ? (504, NotAllowed(call.Value(1))) : null;
+
+        /// LobbyEnter_t for `lobby`: not allowed (3, k_EChatRoomEnterResponseNotAllowed).
+        public static byte[] NotAllowed(ulong lobby)
+        {
+            var data = new byte[SteamExports.SizeOf("LobbyEnter_t")];
+            BitConverter.TryWriteBytes(data.AsSpan(OffsetOf("LobbyEnter_t", "m_ulSteamIDLobby")), lobby);
+            BitConverter.TryWriteBytes(data.AsSpan(OffsetOf("LobbyEnter_t", "m_EChatRoomEnterResponse")), 3u);
+            return data;
+        }
 
         /// A rich presence "connect" value the sandbox passes: none, or `+connect_lobby` and a
         /// lobby's id (digits).
@@ -314,6 +378,7 @@ namespace OniMoono.Host.Sandbox.Steam
             Add(Lobby + "SetLobbyJoinable", (c, x) => c.LobbyOwned(x.Value(1)));
             Add(Lobby + "SetLobbyMemberLimit", (c, x) => c.LobbyOwned(x.Value(1)) ?? (x.Int(2) is < 1 or > MostLobbyMembers ? $"{x.Int(2)} members (1 to {MostLobbyMembers})" : null));
             Add(Lobby + "InviteUserToLobby", (c, x) => c.LobbyIn(x.Value(1)) ?? (c.Live.IsFriend(x.Value(2)) ? null : "the invitee is not a friend of the player's"));
+            Add(Lobby + "JoinLobby", (c, x) => c.MayJoin(x.Value(1)));
             Note(Lobby + "LeaveLobby", (SteamChecks c, SteamWire.Call x, ref SteamReturn r) => { lock (c.Lobbies) c.Lobbies.Remove(x.Value(1)); });
 
             // ----- Steam's peer-to-peer packets -----
@@ -343,7 +408,7 @@ namespace OniMoono.Host.Sandbox.Steam
                 lock (c.Connections) c.Connections.Add(conn);
                 return null;
             });
-            Add(Sockets + "CloseConnection", (c, x) => !c.Connections.Contains(x.UInt(1)) ? "not one of the game's connections" : Utf8Length(x.String(3)) > 128 ? "a reason longer than 128 bytes" : null,
+            Add(Sockets + "CloseConnection", (c, x) => c.ConnectionOrIncoming(x.UInt(1)) ?? (Utf8Length(x.String(3)) > 128 ? "a reason longer than 128 bytes" : null),
                 (SteamChecks c, SteamWire.Call x, ref SteamReturn r) => { c.Connections.Remove(x.UInt(1)); c.ConnectionGroup.Remove(x.UInt(1)); });
             Add(Sockets + "CloseListenSocket", (c, x) => c.ListenSockets.Contains(x.UInt(1)) ? null : "not one of the game's sockets",
                 (SteamChecks c, SteamWire.Call x, ref SteamReturn r) => { lock (c.ListenSockets) c.ListenSockets.Remove(x.UInt(1)); });
@@ -351,18 +416,26 @@ namespace OniMoono.Host.Sandbox.Steam
                 (SteamChecks c, SteamWire.Call x, ref SteamReturn r) => { if ((uint)r.Value != 0) lock (c.PollGroups) c.PollGroups.Add((uint)r.Value); });
             Add(Sockets + "DestroyPollGroup", (c, x) => c.PollGroups.Contains(x.UInt(1)) ? null : "not one of the game's poll groups",
                 (SteamChecks c, SteamWire.Call x, ref SteamReturn r) => { lock (c.PollGroups) c.PollGroups.Remove(x.UInt(1)); });
-            Add(Sockets + "SetConnectionPollGroup", (c, x) => !c.Connections.Contains(x.UInt(1)) ? "not one of the game's connections"
-                : x.UInt(2) != 0 && !c.PollGroups.Contains(x.UInt(2)) ? "not one of the game's poll groups" : null,
+            Add(Sockets + "SetConnectionPollGroup", (c, x) => c.ConnectionOrIncoming(x.UInt(1))
+                ?? (x.UInt(2) != 0 && !c.PollGroups.Contains(x.UInt(2)) ? "not one of the game's poll groups" : null),
                 (SteamChecks c, SteamWire.Call x, ref SteamReturn r) =>
                 {
                     if ((byte)r.Value == 0) return;
                     if (x.UInt(2) == 0) c.ConnectionGroup.Remove(x.UInt(1));
                     else c.ConnectionGroup[x.UInt(1)] = x.UInt(2);
                 });
-            Add(Sockets + "GetConnectionInfo", (c, x) => c.Connections.Contains(x.UInt(1)) ? null : "not one of the game's connections");
-            Add(Sockets + "GetConnectionRealTimeStatus", (c, x) => !c.Connections.Contains(x.UInt(1)) ? "not one of the game's connections" : x.Int(3) is < 0 or > 64 ? "more than 64 lanes" : null);
+            // A host reads an incoming connection's state before it accepts it (ONI Together does).
+            Add(Sockets + "GetConnectionInfo", (c, x) => c.ConnectionOrIncoming(x.UInt(1)));
+            Add(Sockets + "GetConnectionRealTimeStatus", (c, x) => c.ConnectionOrIncoming(x.UInt(1)) ?? (x.Int(3) is < 0 or > 64 ? "more than 64 lanes" : null));
             Add(Sockets + "SendMessageToConnection", (c, x) => !c.Connections.Contains(x.UInt(1)) ? "not one of the game's connections"
                 : x.UInt(3) > MostMessage ? $"a message of {x.UInt(3)} bytes (at most {MostMessage})" : null);
+
+            // ----- Networking messages (sessions with a user, no connection handle) -----
+            const string Messages = "SteamAPI_ISteamNetworkingMessages_";
+            Add(Messages + "SendMessageToUser", (c, x) => !c.Peer(IdentitySteamId(x.Pointer(1))) ? "the peer is not a member of a lobby the game is in"
+                : x.UInt(3) > MostMessage ? $"a message of {x.UInt(3)} bytes (at most {MostMessage})" : null);
+            foreach (var name in new[] { "AcceptSessionWithUser", "GetSessionConnectionInfo" })
+                Add(Messages + name, (c, x) => c.Peer(IdentitySteamId(x.Pointer(1))) ? null : "the peer is not a member of a lobby the game is in");
 
             // ----- Utilities -----
             Add("SteamAPI_ISteamUtils_GetImageRGBA", (c, x) =>
@@ -384,7 +457,13 @@ namespace OniMoono.Host.Sandbox.Steam
         {
             if (x.Int(at) != 2 || PublicLobbies) return;
             *(int*)(x.A + at) = 1;
-            Log("sandbox: Steam: a public lobby made friends-only (the policy's \"steamPublicLobbies\": true allows public ones)");
+            Log("sandbox: Steam: a public lobby made friends-only (the policy's \"steamPublicLobbies\": true allows public lobbies and joining any)");
+        }
+
+        void InLobby(ulong lobby)
+        {
+            lock (Lobbies) Lobbies.Add(lobby);
+            lock (Joinable) Joinable.Add(lobby);
         }
 
         string? KeyValue(SteamWire.Call x, int key, int value) =>
@@ -402,11 +481,23 @@ namespace OniMoono.Host.Sandbox.Steam
                 switch (id)
                 {
                     case 513: // LobbyCreated_t
-                        if (*(int*)(p + OffsetOf("LobbyCreated_t", "m_eResult")) == 1) lock (Lobbies) Lobbies.Add(*(ulong*)(p + OffsetOf("LobbyCreated_t", "m_ulSteamIDLobby")));
+                        if (*(int*)(p + OffsetOf("LobbyCreated_t", "m_eResult")) == 1) InLobby(*(ulong*)(p + OffsetOf("LobbyCreated_t", "m_ulSteamIDLobby")));
                         break;
                     case 504: // LobbyEnter_t
-                        if (*(uint*)(p + OffsetOf("LobbyEnter_t", "m_EChatRoomEnterResponse")) == 1) lock (Lobbies) Lobbies.Add(*(ulong*)(p + OffsetOf("LobbyEnter_t", "m_ulSteamIDLobby")));
+                        if (*(uint*)(p + OffsetOf("LobbyEnter_t", "m_EChatRoomEnterResponse")) == 1) InLobby(*(ulong*)(p + OffsetOf("LobbyEnter_t", "m_ulSteamIDLobby")));
                         break;
+                    case 333: // GameLobbyJoinRequested_t: the player accepted an invite or joined a friend
+                        lock (Joinable) Joinable.Add(*(ulong*)(p + OffsetOf("GameLobbyJoinRequested_t", "m_steamIDLobby")));
+                        break;
+                    case 337: // GameRichPresenceJoinRequested_t: the player joined a friend through rich presence
+                    {
+                        int at = OffsetOf("GameRichPresenceJoinRequested_t", "m_rgchConnect");
+                        var connect = data.AsSpan(Math.Min(at, data.Length));
+                        int end = connect.IndexOf((byte)0);
+                        ulong lobby = ConnectLobby(Encoding.UTF8.GetString(end >= 0 ? connect[..end] : connect));
+                        if (lobby != 0) lock (Joinable) Joinable.Add(lobby);
+                        break;
+                    }
                     case 512: // LobbyKicked_t
                         lock (Lobbies) Lobbies.Remove(*(ulong*)(p + OffsetOf("LobbyKicked_t", "m_ulSteamIDLobby")));
                         break;

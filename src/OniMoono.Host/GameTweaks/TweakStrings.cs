@@ -40,7 +40,7 @@ namespace OniMoono.Host.GameTweaks
             ("RESULTS_FOR", "Results for “{0}”", "The right pane's heading while searching (shown in capitals); {0}: the search box's text"),
             ("TURN_ALL_OFF", "TURN ALL OFF", "The section's button: turns every tweak of the section off"),
             ("RESET_SECTION", "RESET SECTION", "The section's button while a row of it is off its default: sets the section's rows back to their defaults"),
-            ("CHANGED", "CHANGED", "A small tag right of a row's title while the row is off its default"),
+            ("CHANGED_TIP", "Changed from the default.", "A line of a row's tooltip while the row is off its default (a pink dot marks it)"),
             ("IN_LAUNCHER", "IN THE LAUNCHER", "Beside the sandbox row, which only the Moono launcher changes (one line)"),
             ("SANDBOX_ON", "SANDBOX ON", "Beside the launcher row while the sandbox is on, which needs the launcher (one line)"),
             ("SANDBOX_IN_LAUNCHER_TIP", "Choose the level in the Moono launcher.", "The sandbox row's tooltip, first line, while the launcher is on"),
@@ -51,6 +51,8 @@ namespace OniMoono.Host.GameTweaks
             ("SMOOTH_CAMERA_RENDERER_TIP", "Needs Vulkan (on Windows with Direct3D presentation).", "The Smooth camera row's tooltip, first line, while the running renderer can't show it"),
             ("NEEDS_ROW", "NEEDS {0}", "Beside a row while another row it needs is off (Smooth camera margin while Smooth camera is off; one line); {0}: that row's title, in capitals"),
             ("NEEDS_ROW_TIP", "Needs {0}.", "That row's tooltip, first line, and its control's tooltip; {0}: the row it needs, by its title"),
+            ("NEEDS_CHOICE", "NEEDS {0}: {1}", "Beside a row while another row it needs is not at the choice it needs (Pin garbage collection threads while Garbage collection is not Fast; one line); {0}: that row's title, {1}: the choice, both in capitals"),
+            ("NEEDS_CHOICE_TIP", "Needs {0} set to {1}.", "That row's tooltip, first line, and its control's tooltip; {0}: the row it needs, by its title; {1}: the choice it needs"),
             ("LAUNCH_OPTION_LINE", "Launch option: {0}", "A row's tooltip, last line; {0}: the launch option"),
             ("LOCKED_ON", "Set by the launch options (on)", "Tooltip of a toggle the launch options set"),
             ("LOCKED_OFF", "Set by the launch options (off)", "Tooltip of a toggle the launch options set"),
@@ -113,6 +115,8 @@ namespace OniMoono.Host.GameTweaks
             ("GITHUB_LABEL_PINNED", "pinned", "A label in a version's row: chosen by hand, so updates don't replace it"),
             ("GITHUB_LABEL_LATEST", "latest", "A label in a version's row: the newest release"),
             ("GITHUB_OTHER_GAME", "for another game update", "In a grayed version's row: it doesn't run on this game"),
+            ("GITHUB_DATA_FOLDER", "needs the Default game data folder", "In a grayed version's row: the version is older than the launcher's game data folder setting, so it can't be used while another folder is set"),
+            ("GITHUB_DATA_FOLDER_WHY", "Set the game data folder back to Default to use this version.", "The versions dialog's line for such a version, and a failed switch's reason: the version predates the game data folder setting"),
             ("OVERLAP_REWRITES", "{0} also patches {1} (it rewrites the game's code).", "A row's tooltip: a mod's transpiler on a method the tweak changes; {0}: the mod, {1}: the methods"),
             ("OVERLAP_SKIPS", "{0} also patches {1} (it can skip the game's code).", "A row's tooltip: a mod's prefix that can skip a method the tweak replaces; {0}: the mod, {1}: the methods"),
             ("OVERLAP_PATCHES", "{0} also patches {1}.", "A row's tooltip: a mod's other patches of methods the tweak changes; {0}: the mod, {1}: the methods"),
@@ -126,24 +130,19 @@ namespace OniMoono.Host.GameTweaks
             ("LOAD_FAILED_MISSING", "It uses things from mods that aren't enabled:", "That dialog's text, above the list of what the save uses (one ID a line)"),
             ("LOAD_FAILED_UNNAMED", "It may use things from mods that aren't enabled.", "That dialog's text when the game logged no names"),
             ("LOAD_FAILED_MORE", "and {0} more", "That dialog's last line when the list is cut; {0}: how many more"),
+            ("SOUND_OFF_TITLE", "NO SOUND", "The title of the dialog on the main menu when the game couldn't open the sound device and plays without sound"),
+            ("SOUND_OFF_BODY", "The game couldn't open your sound device, so it plays without sound.\n\nIf you play in Moono's sandbox, starting the game without it may bring the sound back. Please report this on Moono's GitHub page with your Player.log.", "That dialog's text"),
         ];
 
         public static string GroupKey(TweakGroup group) => Prefix + "GROUPS." + group.Key;
         public static string RowKey(TweakInfo row, string part) => Prefix + "ROWS." + Name(row.Id) + "." + part;
         public static string GainKey(TweakGain gain) => Prefix + "GAINS." + gain.Key;
         public static string ChoiceKey(TweakInfo row, string choice) => Prefix + "CHOICES." + Name(row.Id) + "." + Name(choice);
-        static string Name(string id) => id.ToUpperInvariant().Replace('-', '_').Replace('.', '_');
+        static string Name(string id) => id.ToUpperInvariant().Replace('-', '_');
         /// A choice's English: its value with spaces for hyphens ("low-memory": "low memory"),
         /// but where the value alone would not say it (Auto HDR's "follow": "Windows").
         public static string ChoiceEnglish(TweakInfo row, string choice) =>
-            row.Id == GameTweakNames.RenderScaleRow ? choice switch
-            {
-                "1" => "Native (100%)",
-                "0.75" => "Balanced (75%)",
-                "0.5" => "Performance (50%)",
-                _ => choice,
-            }
-            : row.Id == GameTweakNames.AutoHdrRow && choice == OniMoono.Host.AutoHdr.Follow ? "Windows" : choice.Replace('-', ' ');
+            row.Id == GameTweakNames.AutoHdrRow && choice == OniMoono.Host.AutoHdr.Follow ? "Windows" : choice.Replace('-', ' ');
 
         /// Every string, in the screen's order: its labels, then each group, its rows (title,
         /// one-liner, details, choices) and the gains as their tooltips show them; then the

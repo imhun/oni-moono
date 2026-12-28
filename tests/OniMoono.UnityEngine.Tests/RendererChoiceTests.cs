@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
-using Brutal.VulkanApi;
 using OniMoono.Desktop.Gl;
 using OniMoono.Desktop.Vulkan;
 using OniMoono.Host;
 using OniMoono.Host.GameTweaks;
 using Xunit;
+using static OniMoono.Desktop.Vulkan.Vk;
 
 namespace OniMoono.Tests
 {
@@ -42,14 +42,20 @@ namespace OniMoono.Tests
         }
 
         [Fact]
-        public void ARequiredRowIsAToggleOfTheCatalog()
+        public void ARequiredRowIsAToggleOrAChoiceOfTheCatalog()
         {
             foreach (var row in GameTweakNames.Rows)
             {
-                if (row.Requires == null) continue;
+                if (row.Requires == null)
+                {
+                    Assert.Null(row.RequiresChoice);
+                    continue;
+                }
                 var needed = Array.Find(GameTweakNames.Rows, r => r.Id == row.Requires);
                 Assert.NotNull(needed);
-                Assert.Null(needed!.Choices);
+                // A toggle, or a row with choices and the one this row needs.
+                if (row.RequiresChoice == null) Assert.Null(needed!.Choices);
+                else Assert.Contains(row.RequiresChoice, needed!.Choices!);
                 Assert.Null(needed.Requires);
             }
         }

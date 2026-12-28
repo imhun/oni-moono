@@ -19,8 +19,8 @@ namespace OniMoono.Host
     internal static class NativeCheck
     {
         /// Library names that are the operating system's or a runtime's, not the game's: Windows'
-        /// (never called on another OS), Unix and macOS system libraries, and BRUTAL's natives,
-        /// which BRUTAL resolves from its packages (checked only with --native-dir; an osx-x64
+        /// (never called on another OS), Unix and macOS system libraries, and
+        /// the player's own native libraries (checked only with --native-dir; an osx-x64
         /// package carries none: docs/research/macos-feasibility.md §3.2).
         static string? Outside(string module)
         {
@@ -31,7 +31,7 @@ namespace OniMoono.Host
             // through Xlib, ScreenDpi the monitor's size through XRandR).
             if (name is "libx11.so.6" or "libxrandr.so.2") return "X11 client library";
             if (name.EndsWith(".dll") || name is "kernel32" or "kernelbase" or "advapi32" or "gdi32" or "gdiplus" or "user32" or "ole32" or "shell32" or "ntdll" or "powrprof") return "Windows library";
-            if (name is "glfw" or "freetype" or "stb" or "glad" or "vma" or "shaderc" or "shaderc_shared") return "BRUTAL native (its package's)";
+            if (name is "glfw" or "freetype" or "stb" or "vma" or "shaderc" or "shaderc_shared") return "the player's own native library, beside the host";
             // The Vulkan loader is the system's (VkContext.LoaderPresent; without it, OpenGL).
             if (name is "vulkan" or "vulkan-1") return "Vulkan loader (the system's)";
             return null;
@@ -76,14 +76,14 @@ namespace OniMoono.Host
             ]),
         };
 
-        /// BRUTAL's natives, which BRUTAL's own resolvers load from the host's folder.
-        static readonly HashSet<string> brutalNatives = new(StringComparer.Ordinal) { "glfw", "freetype", "stb", "glad" };
+        /// The player's own native libraries, which load from the host's folder.
+        static readonly HashSet<string> ownNatives = new(StringComparer.Ordinal) { "glfw", "freetype", "stb" };
 
         /// Checks for a process of CPU type `cpu` (NativeExports.X8664 or Arm64): Mach-O files are
         /// read at that slice, and a library without it fails. Plugins resolve as the host resolves
         /// them (--native-override, then GameLayout.Native with the replacements in
-        /// `hostDir/plugins`). With `hostDir` (`--native-dir`, e.g. an osx-arm64 publish), BRUTAL's
-        /// natives are checked there too. Each Mach-O library's own dependencies are listed and
+        /// `hostDir/plugins`). With `hostDir` (`--native-dir`, e.g. an osx-arm64 publish), the player's
+        /// own are checked there too. Each Mach-O library's own dependencies are listed and
         /// must be found, so the run names every native file such a process would load.
         public static int Run(GameLayout layout, IReadOnlyList<string> assemblies, int cpu, string? hostDir)
         {
@@ -105,6 +105,11 @@ namespace OniMoono.Host
                     from.Add(Path.GetFileName(path));
                 }
             }
+            // GLFW's functions are looked up by name (Glfw's constructor), all of the system's at once:
+            // one that is missing would leave no window.
+            var glfw = imports["glfw"] = new(StringComparer.Ordinal);
+            foreach (var name in Desktop.Glfw.FunctionNames(layout.IsMacBundle ? "Cocoa" : OperatingSystem.IsWindows() ? "Win32" : "X11"))
+                glfw[name] = new(StringComparer.Ordinal) { "OniMoono.Desktop.dll" };
             string arch = NativeExports.ArchName(cpu);
             string replacements = Path.Combine(hostDir ?? AppContext.BaseDirectory, GameLayout.ReplacementsFolderName);
             Console.WriteLine($"{assemblies.Count} assemblies, {imports.Count} libraries, {imports.Values.Sum(e => e.Count)} entry points ({(layout.IsMacBundle ? "macOS bundle " + layout.App : layout.DataDir)}; {arch}{(hostDir != null ? "; host natives " + hostDir : "")})");
@@ -113,15 +118,15 @@ namespace OniMoono.Host
             {
                 string importers = string.Join(" ", entries.Values.SelectMany(s => s).Distinct().Order(StringComparer.Ordinal));
                 bool windows = OperatingSystem.IsWindows() && !layout.IsMacBundle;
-                bool brutal = hostDir != null && brutalNatives.Contains(module);
+                bool own = hostDir != null && ownNatives.Contains(module);
                 string? file = null, source = null;
                 if (AssemblyPolicy.NativeOverrides.TryGetValue(module, out var overridden)) (file, source) = (overridden, "--native-override");
-                else if (brutal) (file, source) = (GameLayout.ReplacementCandidates(module, hostDir!).FirstOrDefault(File.Exists), "BRUTAL's, in the host folder");
+                else if (own) (file, source) = (GameLayout.ReplacementCandidates(module, hostDir!).FirstOrDefault(File.Exists), "the player's, in the host folder");
                 else if (layout.Native(module, windows, cpu, replacements) is { } native) (file, source) = (native.Path, native.Replacement ? "the host's replacement" : null);
                 if (file == null)
                 {
                     var outside = Outside(module);
-                    if (brutal)
+                    if (own)
                     {
                         unexpected += entries.Count;
                         Console.WriteLine($"  {module}: {entries.Count} entry points, NO LIBRARY in {hostDir} ({importers})");
@@ -151,11 +156,6 @@ namespace OniMoono.Host
                 var exports = NativeExports.Read(bytes, cpu);
                 var absent = entries.Keys.Where(e => !exports.Contains(e)).ToList();
                 var (known, knownWhy) = absentEntries.TryGetValue(module, out var k) ? (k.Entries, k.Why) : ([], "");
-                // Brutal.Glfw binds the native-access functions of every windowing system; a
-                // platform's GLFW build has its own only (the engine calls the running one's).
-                if (module == "glfw")
-                    (known, knownWhy) = (absent.Where(e => System.Text.RegularExpressions.Regex.IsMatch(e, "^glfw[GS]et(GLX|WGL|EGL|OSMesa|NSGL|Cocoa|Wayland|Win32|X11)")).ToArray(),
-                        "not exported, another windowing system's native access:");
                 var links = NativeExports.Dependencies(bytes, cpu).Select(d => Linked(d, file)).ToList();
                 string linked = links.Count > 0 ? $"; links {string.Join(" ", links)}" : "";
                 Console.WriteLine($"  {module}: {entries.Count - absent.Count} of {entries.Count} entry points exported by {by}{shown} ({format}{slices}, {exports.Count} exports{linked}; {importers})");
@@ -181,7 +181,7 @@ namespace OniMoono.Host
 
         /// A Mach-O dependency's install name: the file name, marked "(system)" for the OS's
         /// libraries and frameworks; for @rpath, @loader_path and @executable_path names, the file
-        /// beside the library (the host and BRUTAL ship their dylibs side by side, the game's
+        /// beside the library (the host has its dylibs side by side, the game's
         /// plugin bundles are self-contained), "(NOT FOUND)" if it is not there.
         static string Linked(string dependency, string library)
         {

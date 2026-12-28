@@ -119,18 +119,29 @@ static inline void camera_photographed(CameraPhotos *p, int newest, int slot, in
 }
 
 /* The display tick a picture is drawn for (async-camera.cpp's draw): motion advances by whole
- * refreshes from the last tick, with its phase corrected slowly toward the wake-up time. */
+ * refreshes from the last tick, with its phase corrected slowly toward the wake-up time. A
+ * picture presented less than half a refresh after the last one (an input event waking the
+ * thread, a present that came late) still takes a refresh of its own: with a sync interval of 1
+ * it shows after the last one, so it is drawn for the refresh after the last one's, not for the
+ * same one, which showed the view a refresh behind (a 30 px speed step at a fast pan). */
 static inline double camera_tick(double now, double lastTick, double period)
 {
     if (!(lastTick > 0) || now - lastTick >= 4 * period) return now;
     double slots = floor((now - lastTick) / period + .5);
-    if (slots < 0) slots = 0;
+    if (slots < 1) slots = 1;
     double nominal = lastTick + slots * period;
     double tick = nominal + camera_clampd(now - nominal, -.5 * period, .5 * period) / 32;
     return tick > lastTick ? tick : lastTick;
 }
 
 static inline double camera_period(int hz) { return 1.0 / camera_clampi(hz, 24, 1000); }
+/* The period to pace by: the display's own refresh cycle (VK_GOOGLE_display_timing, ns; 0 when
+ * unknown) when it fits the mode's whole-Hz rate (59 for 59.94 Hz), else the mode's. */
+static inline double camera_period_of(int hz, unsigned long long cycle)
+{
+    double nominal = camera_period(hz), measured = cycle * 1e-9;
+    return cycle && fabs(measured / nominal - 1) <= 0.03 ? measured : nominal;
+}
 
 /* The display pass's constants (the HLSL cbuffer, 48 floats; the world cache's last 8 are the camera's own): `next` the pose shown, `delta`
  * the pointer's movement since the game frame in pixels, `photos` the photographs' poses in

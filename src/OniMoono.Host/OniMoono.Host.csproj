@@ -92,8 +92,6 @@
   <ItemGroup>
     <!-- The helper App.Restart starts from the player's directory. -->
     <None Include="Restarter" CopyToOutputDirectory="PreserveNewest" />
-    <!-- BRUTAL License §2.2 and §2.3: the logo on the main menu (BrutalCredit), NOTICE.txt beside the player. -->
-    <EmbeddedResource Include="Branding/LOGO_BRUTAL_WHT.png" LogicalName="LOGO_BRUTAL_WHT.png" />
     <!-- The sandbox's Steam table and version records (docs/SANDBOX.md, "Steam"), and the stand-in
          library the sandboxed game binds steam_api64 or steam_api to (tools/SteamBroker/gen.py),
          each system's. -->
@@ -113,43 +111,31 @@
     <!-- The Moono Tweaks screen's translations, in translations/ beside the player (TweakStrings). -->
     <None Include="../../translations/*.po" Link="translations/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <!-- Linux: SDL 3 and SDL3_ttf, which only the crash window (crash_window_linux.c) and the Moono launcher load, one file
-       each (no copies under their other names); the launcher's AccessKit (screen readers) once
+  <!-- The native libraries, with SDL 3 and SDL3_ttf, which only the crash window
+       (crash_window_linux.c) and the Moono launcher load. Linux also: the launcher's AccessKit (screen readers) once
        scripts/build-accesskit.sh built it into out/native/accesskit (as on Windows and macOS); and our executable (src/OniMoono.NativeHost,
        scripts/build-native-host-linux.sh) over the SDK's apphost once it is built in
        out/native/linux (release.sh and check.sh build it). -->
-  <ItemGroup>
-    <PackageReference Include="Ahwoo.BRUTAL.Sdl.Native" ExcludeAssets="all" GeneratePathProperty="true" />
-    <PackageReference Include="Ahwoo.BRUTAL.Sdl.Ttf.Native" ExcludeAssets="all" GeneratePathProperty="true" />
-  </ItemGroup>
+  <PropertyGroup>
+    <MoonoSdl>true</MoonoSdl>
+  </PropertyGroup>
+  <Import Project="../OniMoono.NativeLibs/NativeLibs.props" />
   <Target Name="LinuxNativeHost" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == 'linux-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Linux')))">
-    <Copy SourceFiles="$(PkgAhwoo_BRUTAL_Sdl_Native)/runtimes/linux-x64/native/libSDL3.so.0;$(PkgAhwoo_BRUTAL_Sdl_Ttf_Native)/runtimes/linux-x64/native/libSDL3_ttf.so.0"
-          DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArtifactsPath)/native/linux/OniMoono" DestinationFolder="$(OutDir)" Condition="Exists('$(ArtifactsPath)/native/linux/OniMoono')" />
     <Copy SourceFiles="$(ArtifactsPath)/native/accesskit/linux/libaccesskit.so" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(ArtifactsPath)/native/accesskit/linux/libaccesskit.so')" />
   </Target>
-  <!-- Windows: SDL 3 and SDL3_ttf for the Moono launcher's window (Launcher/LauncherWindow), which
-       loads them only when it opens. -->
+  <!-- Windows: the launcher's AccessKit. -->
   <Target Name="WindowsLauncherNatives" AfterTargets="Build" Condition="$(RuntimeIdentifier.StartsWith('win'))">
-    <Copy SourceFiles="$(PkgAhwoo_BRUTAL_Sdl_Native)/runtimes/win-x64/native/SDL3.dll;$(PkgAhwoo_BRUTAL_Sdl_Ttf_Native)/runtimes/win-x64/native/SDL3_ttf.dll"
-          DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArtifactsPath)/native/accesskit/windows/accesskit.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(ArtifactsPath)/native/accesskit/windows/accesskit.dll')" />
   </Target>
-  <Target Name="WindowsLauncherNativesPublish" AfterTargets="Publish" Condition="$(RuntimeIdentifier.StartsWith('win'))">
-    <Copy SourceFiles="$(PkgAhwoo_BRUTAL_Sdl_Native)/runtimes/win-x64/native/SDL3.dll;$(PkgAhwoo_BRUTAL_Sdl_Ttf_Native)/runtimes/win-x64/native/SDL3_ttf.dll"
-          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
-  </Target>
   <!-- macOS (osx-arm64): the same for the Mac player, in the build's output and in a publish:
-       SDL 3 and SDL3_ttf for the crash window (crash_window_linux.c), and our executable
-       (scripts/build-native-host-mac.sh, clang on a Mac) over the apphost once it is in
-       out/native/mac, with the app bundle OniMoono.app built beside it (Game Mode, ARCHITECTURE
+       our executable (scripts/build-native-host-mac.sh, clang on a Mac) over the apphost once it
+       is in out/native/mac, with the app bundle OniMoono.app built beside it (Game Mode, ARCHITECTURE
        §2, "The macOS app bundle"). -->
   <Target Name="MacNativeHost" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == 'osx-arm64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('OSX')))">
     <ItemGroup>
       <MacAppBundle Include="$(ArtifactsPath)/native/mac/OniMoono.app/**" />
     </ItemGroup>
-    <Copy SourceFiles="$(PkgAhwoo_BRUTAL_Sdl_Native)/runtimes/osx-arm64/native/libSDL3.0.dylib;$(PkgAhwoo_BRUTAL_Sdl_Ttf_Native)/runtimes/osx-arm64/native/libSDL3_ttf.0.dylib"
-          DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArtifactsPath)/native/mac/OniMoono" DestinationFolder="$(OutDir)" Condition="Exists('$(ArtifactsPath)/native/mac/OniMoono')" />
     <Copy SourceFiles="$(ArtifactsPath)/native/accesskit/macos-arm64/libaccesskit.dylib" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(ArtifactsPath)/native/accesskit/macos-arm64/libaccesskit.dylib')" />
     <Copy SourceFiles="@(MacAppBundle)" DestinationFiles="@(MacAppBundle->'$(OutDir)OniMoono.app/%(RecursiveDir)%(Filename)%(Extension)')" />
@@ -158,8 +144,6 @@
     <ItemGroup>
       <MacAppBundle Include="$(ArtifactsPath)/native/mac/OniMoono.app/**" />
     </ItemGroup>
-    <Copy SourceFiles="$(PkgAhwoo_BRUTAL_Sdl_Native)/runtimes/osx-arm64/native/libSDL3.0.dylib;$(PkgAhwoo_BRUTAL_Sdl_Ttf_Native)/runtimes/osx-arm64/native/libSDL3_ttf.0.dylib"
-          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ArtifactsPath)/native/mac/OniMoono" DestinationFolder="$(PublishDir)" Condition="Exists('$(ArtifactsPath)/native/mac/OniMoono')" />
     <Copy SourceFiles="@(MacAppBundle)" DestinationFiles="@(MacAppBundle->'$(PublishDir)OniMoono.app/%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>

@@ -2,13 +2,12 @@ using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using Brutal.GlfwApi;
-using Brutal.OpenGlApi;
+using static OniMoono.Desktop.Glfw;
 using OniMoono.Engine;
 using OniMoono.Engine.Rendering;
 using UnityEngine;
 using UnityEngine.Rendering;
-using N = Brutal.OpenGlApi.OpenGl.Native;
+using N = OniMoono.Desktop.Gl.GlNative;
 using static OniMoono.Desktop.Gl.GlConst;
 using OniMoono.Desktop.D3d11;
 
@@ -95,9 +94,9 @@ namespace OniMoono.Desktop.Gl
         static void EnableDebugOutput()
         {
             const uint DebugOutputSynchronous = 0x8242, DebugOutputState = 0x92E0;
-            N.glEnable((GlCapability)DebugOutputState);
-            N.glEnable((GlCapability)DebugOutputSynchronous);
-            N.glDebugMessageCallback((nint*)(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, int, byte*, void*, void>)&OnDebugMessage, null);
+            N.glEnable(DebugOutputState);
+            N.glEnable(DebugOutputSynchronous);
+            N.glDebugMessageCallback(&OnDebugMessage, null);
             EngineLog.Engine("GL debug output enabled");
         }
 
@@ -108,13 +107,12 @@ namespace OniMoono.Desktop.Gl
         CameraConstants camera;
         Material passMaterial;
         int passIndex;
-        static readonly GlGetProcAddressFunc loader = name => Glfw.GetProcAddress(new ReadOnlySpan<byte>(name, int.MaxValue)[..new ReadOnlySpan<byte>(name, int.MaxValue).IndexOf((byte)0)]);
 
         public GlDevice(GlfwPlatform platform)
         {
             this.platform = platform;
-            platform.RenderWindow.MakeContextCurrent();
-            if (!Glad.Initialize(loader)) throw new InvalidOperationException("OpenGL entry points could not be loaded.");
+            glfwMakeContextCurrent(platform.RenderWindow.Handle);
+            if (!GlNative.Load(Glfw.GetProcAddress)) throw new InvalidOperationException("OpenGL entry points could not be loaded.");
             caps.Name = GlApi.GetString(RendererName);
             caps.Vendor = GlApi.GetString(Vendor);
             caps.VersionString = GlApi.GetString(GlConst.Version);
@@ -146,22 +144,27 @@ namespace OniMoono.Desktop.Gl
             if (GlPrograms.Extensions.Contains("GL_NVX_gpu_memory_info")) (startEvictions, startEvicted) = NvxEvictions();
             GlBindless.Initialize(caps.Vendor);
             EngineLog.Engine(GlBindless.Enabled ? "textures: bindless (ARB_bindless_texture)" : $"textures: bound to units ({GlBindless.Reason})");
+            // Before any program is built (GlWarmup starts below). Units count with bindless
+            // textures too: a texture whose handle is not resident is bound to its sampler's unit.
+            int fragmentUnits = GlApi.GetInteger(MaxTextureImageUnits), programUnits = GlApi.GetInteger(MaxCombinedTextureImageUnits);
+            HumanAtlases.Decide(fragmentUnits >= HumanAtlases.FragmentSamplers && programUnits >= HumanAtlases.ProgramSamplers,
+                $"GL_MAX_TEXTURE_IMAGE_UNITS {fragmentUnits}, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS {programUnits}", HumanAtlases.GlCoreProbe);
             if (DebugOutput) EnableDebugOutput();
             EngineLog.Engine($"OpenGL: {caps.VersionString} / {caps.Name} / {caps.Vendor}");
             EngineLog.Engine(ProgramSupport(GlApi.GetInteger(0x87FE), GlPrograms.Extensions.Contains("GL_KHR_parallel_shader_compile"),
                 GlPrograms.Extensions.Contains("GL_ARB_parallel_shader_compile"), GlApi.GetInteger));
 
-            GlVertexArray vao = default;
+            uint vao = 0;
             N.glGenVertexArrays(1, &vao);
             N.glBindVertexArray(vao);
-            immediateVertexArray = vao.Id;
+            immediateVertexArray = vao;
             if (Environment.GetEnvironmentVariable("ONI_BINDLESS_STRESS") != null)
             {
                 GlBindlessStress.RunIfAsked();
                 if (DebugOutput) EnableDebugOutput();
                 N.glBindVertexArray(vao);
             }
-            N.glFrontFace((GlFrontFace)Cw);
+            N.glFrontFace(Cw);
             immediateBuffer = GlApi.GenBuffer();
             immediateIndices = GlApi.GenBuffer();
             GlBindings.Invalidate();
@@ -252,6 +255,8 @@ namespace OniMoono.Desktop.Gl
         long failedCommands;
 
         public override long FailedCommands => System.Threading.Interlocked.Read(ref failedCommands);
+
+        public override int MaxHumanAtlases => HumanAtlases.Atlases(null);
 
         /// Video memory in MB (SystemInfo.graphicsMemorySize), 0 when the driver reports none:
         /// - the dedicated video memory of NVX_gpu_memory_info (NVIDIA's driver, and Mesa's
@@ -609,7 +614,7 @@ namespace OniMoono.Desktop.Gl
                 mrt.Ids[t.Colors.Length] = t.Depth?.DepthRenderbuffer ?? 0;
                 uint fb = mrt.Name;
                 GlApi.BindFramebuffer(Framebuffer, fb);
-                var buffers = stackalloc GlEnum[t.Colors.Length];
+                var buffers = stackalloc uint[t.Colors.Length];
                 for (int i = 0; i < t.Colors.Length; i++)
                 {
                     if (t.Colors[i] == null)
@@ -623,7 +628,7 @@ namespace OniMoono.Desktop.Gl
                 }
                 N.glDrawBuffers(t.Colors.Length, buffers);
                 if (t.Depth is { DepthRenderbuffer: not 0 })
-                    N.glFramebufferRenderbuffer(Framebuffer, DepthStencilAttachment, Renderbuffer, new GlRenderbuffer(t.Depth.DepthRenderbuffer));
+                    N.glFramebufferRenderbuffer(Framebuffer, DepthStencilAttachment, Renderbuffer, t.Depth.DepthRenderbuffer);
                 if (t.Depth != null && !mrt.Attached.Contains(t.Depth)) mrt.Attached.Add(t.Depth);
                 foreach (var a in mrt.Attached) (a.MrtFramebuffers ??= new()).Add(mrt);
                 mrtFramebuffers[mrt.Key] = mrt;
@@ -672,13 +677,13 @@ namespace OniMoono.Desktop.Gl
             uint mask = 0;
             if (color)
             {
-                N.glColorMask(true, true, true, true);
+                N.glColorMask(1, 1, 1, 1);
                 N.glClearColor(backgroundColor.r, backgroundColor.g, backgroundColor.b, backgroundColor.a);
                 mask |= ColorBufferBit;
             }
             if (depth)
             {
-                N.glDepthMask(true);
+                N.glDepthMask(1);
                 N.glStencilMask(0xFF);
                 N.glClearDepth(depthValue);
                 N.glClearStencil(0);
@@ -736,7 +741,7 @@ namespace OniMoono.Desktop.Gl
         {
             uniformStream ??= new GlStreamBuffer(UniformBuffer, UniformStreamSize, GlApi.GetInteger(UniformBufferOffsetAlignment));
             int offset = uniformStream.Write(data);
-            N.glBindBufferRange(UniformBuffer, index, new GlBuffer(uniformStream.Id), offset, data.Length);
+            N.glBindBufferRange(UniformBuffer, index, uniformStream.Id, offset, data.Length);
         }
 
         /// Draws skipped for a mesh with no index buffer (GL thread).
@@ -890,55 +895,42 @@ namespace OniMoono.Desktop.Gl
 
         /// GL immediate geometry with the pass set by SetPass: the model-view matrix acts as
         /// the object transform under an identity view.
-        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<ImmediateVertex> vertices, Matrix4x4 modelView, Matrix4x4 projection)
+        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<float> data, bool compact, Matrix4x4 modelView, Matrix4x4 projection)
         {
-            if (vertices.Length == 0) return;
+            int count = data.Length / (compact ? ImmediateVertex.CompactFloats : ImmediateVertex.Floats);
+            if (count == 0) return;
             var recorded = RecordPass(modelView, Matrix4x4.identity, projection, out var shader);
             if (recorded == null) return;
 
-            // Interleaved: position, color, eight texture coordinates; in the frame's arena,
-            // which the GL thread reads until the frame has run.
-            const int stride = sizeof(float) * (3 + 4 + 32);
-            int length = vertices.Length * (stride / 4);
-            var (array, at) = worker.Arena.Floats(length);
-            var data = array.AsSpan(at, length);
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                ref readonly var v = ref vertices[i];
-                int o = i * (stride / 4);
-                data[o] = v.Position.x; data[o + 1] = v.Position.y; data[o + 2] = v.Position.z;
-                data[o + 3] = v.Color.r; data[o + 4] = v.Color.g; data[o + 5] = v.Color.b; data[o + 6] = v.Color.a;
-                Uv(data, o + 7, v.Uv0);
-                Uv(data, o + 11, v.Uv1);
-                Uv(data, o + 15, v.Uv2);
-                Uv(data, o + 19, v.Uv3);
-                Uv(data, o + 23, v.Uv4);
-                Uv(data, o + 27, v.Uv5);
-                Uv(data, o + 31, v.Uv6);
-                Uv(data, o + 35, v.Uv7);
-            }
-            int count = vertices.Length;
+            // In the frame's arena, which the GL thread reads until the frame has run; widened
+            // there to the interleaved layout (position, color, eight texture coordinates).
+            var (array, at) = worker.Arena.Floats(data.Length);
+            data.CopyTo(array.AsSpan(at, data.Length));
             if (GlGpuProfile.Enabled) recorded.Label = "immediate " + shader.ShaderName;
-            worker.Post(worker.Arena.Command(immediateNow ??= ImmediateNow, (recorded, primitive, array, at, length, count)));
+            worker.Post(worker.Arena.Command(immediateNow ??= ImmediateNow, (recorded, primitive, array, at, compact, count)));
             GlTextures.FlushUploads(worker);
         }
 
         // The immediate draw's work (GL thread), recorded as a StateCommand with this delegate, made once.
-        Action<(ProgramInputs Recorded, ImmediatePrimitive Primitive, float[] Array, int At, int Length, int Count)> immediateNow;
+        Action<(ProgramInputs Recorded, ImmediatePrimitive Primitive, float[] Array, int At, bool Compact, int Count)> immediateNow;
 
-        void ImmediateNow((ProgramInputs Recorded, ImmediatePrimitive Primitive, float[] Array, int At, int Length, int Count) d)
+        /// The interleaved vertices of the immediate draw being made (GL thread): grown, never shrunk.
+        float[] immediateFull = [];
+
+        void ImmediateNow((ProgramInputs Recorded, ImmediatePrimitive Primitive, float[] Array, int At, bool Compact, int Count) d)
         {
             uint q = GlGpuProfile.Enabled ? GlGpuProfile.Begin() : 0;
-            ExecuteImmediate(d.Recorded, d.Primitive, d.Array.AsSpan(d.At, d.Length), d.Count);
+            int length = d.Count * ImmediateVertex.Floats;
+            ReadOnlySpan<float> data;
+            if (d.Compact)
+            {
+                if (immediateFull.Length < length) immediateFull = new float[Math.Max(length, immediateFull.Length * 2)];
+                ImmediateVertex.CopyFull(d.Array.AsSpan(d.At), true, d.Count, immediateFull);
+                data = immediateFull.AsSpan(0, length);
+            }
+            else data = d.Array.AsSpan(d.At, length);
+            ExecuteImmediate(d.Recorded, d.Primitive, data, d.Count);
             if (GlGpuProfile.Enabled) GlGpuProfile.End(d.Recorded.Label, q);
-        }
-
-        static void Uv(Span<float> data, int o, in Vector4 uv)
-        {
-            data[o] = uv.x;
-            data[o + 1] = uv.y;
-            data[o + 2] = uv.z;
-            data[o + 3] = uv.w;
         }
 
         /// The quads' triangle indices (GL thread): grown, never shrunk; entries depend only on
@@ -1043,7 +1035,7 @@ namespace OniMoono.Desktop.Gl
                 SetAttribute(location, true);
                 int offset = c == (int)Channel.Position ? 0 : c == (int)Channel.Color ? 12 : 28 + (c - (int)Channel.Uv0) * 16;
                 int size = c == (int)Channel.Position ? 3 : 4;
-                N.glVertexAttribPointer((uint)location, size, Float, false, stride, (void*)offset);
+                N.glVertexAttribPointer((uint)location, size, Float, 0, stride, (void*)offset);
             }
             if (primitive == ImmediatePrimitive.Quads)
             {
@@ -1322,6 +1314,9 @@ namespace OniMoono.Desktop.Gl
 
         public override void FlushRecorded() => worker.Submit();
 
+        /// GlCallScene, on the GL thread (`--call-scenes`).
+        internal void RunCallScene() => worker.Call(GlCallScene.Run);
+
         /// After the commands that render the loading screen's kanim frames: a fence, and the
         /// frames to the presenter (LoadingScreen.RenderKanim).
         public override bool AnimatesLoading => true;
@@ -1437,7 +1432,7 @@ namespace OniMoono.Desktop.Gl
             if (!gpuTiming)
             {
                 gpuTiming = true;
-                fixed (uint* q = timingQueries) N.glGenQueries(TimingSlots, (GlQuery*)q);
+                fixed (uint* q = timingQueries) N.glGenQueries(TimingSlots, q);
                 BeginGpuTiming();
                 return -1;
             }
@@ -1451,7 +1446,7 @@ namespace OniMoono.Desktop.Gl
         {
             timingSlot = (timingSlot + 1) % TimingSlots;
             if (timingPending[timingSlot]) CollectGpuTiming(timingSlot);
-            N.glBeginQuery(TimeElapsed, new GlQuery(timingQueries[timingSlot]));
+            N.glBeginQuery(TimeElapsed, timingQueries[timingSlot]);
         }
 
         void EndGpuTiming()

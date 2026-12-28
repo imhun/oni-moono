@@ -57,6 +57,8 @@ namespace OniMoono.Host
         public string? DumpShader;
         /// --device-scenes DIR: DeviceScenes into DIR, then exit.
         public string? DeviceScenes;
+        /// --call-scenes, with --device-scenes: CallScenes too, for recordings of the device's calls.
+        public bool CallScenes;
         public string? DumpScript;
         public int Frames = -1;
         /// --max-frame-rate N[:FRAMES]: an upper bound on the frame rate whatever the game asks
@@ -107,9 +109,6 @@ namespace OniMoono.Host
         /// choice and where it came from (RendererSource).
         public string? Renderer;
         public string RendererSource = "";
-        /// --render-scale 0.25..1.0：游戏内部渲染目标相对窗口的比例；未指定时为 null
-        /// （Intel macOS 默认 0.75，其他平台默认 1.0）。
-        public float? RenderScale;
         /// Diagnostics (--vulkan-validation, or ONI_VULKAN_VALIDATION=1): the Khronos validation
         /// layer on the Vulkan device, its messages in the log.
         public bool VulkanValidation;
@@ -125,9 +124,20 @@ namespace OniMoono.Host
         /// frame comes (OniMoono.Desktop.Gl.StallRepeats), over the Moono Tweaks settings; null
         /// when not given (then the effective value).
         public bool? StallRepeats;
+
+        /// Windows: the game window's title bar dark (OniMoono.Desktop.Win32TitleBar), from the
+        /// Moono Tweaks settings; no launch option.
+        public bool DarkTitleBar = EffectiveOptions.DefaultDarkTitleBar;
         /// --gc fast|low-memory: the garbage collection (GcMode), over the Moono Tweaks settings;
         /// null when not given. OniMoono.exe reads it too, before the runtime starts.
         public string? Gc;
+        /// --gc-pinning auto|on|off: Server GC's threads pinned to processors (GcMode), over the
+        /// Moono Tweaks settings; null when not given. OniMoono.exe and OniMoono read it too.
+        public string? GcPinning;
+
+        /// --large-pages on|off: Linux, the colony's memory on 2 MB pages (LargePages), over the
+        /// Moono Tweaks settings; null leaves the choice to them.
+        public bool? LargePages;
         /// --auto-hdr follow|on|off: Windows, letting Auto HDR apply to the executable (AutoHdr),
         /// over the Moono Tweaks settings; null when not given.
         public string? AutoHdr;
@@ -279,7 +289,7 @@ namespace OniMoono.Host
                 // still read there (screen, monitor, renderer), but for -logFile, a path.
                 if (at >= gameFrom && args[i].StartsWith("--", StringComparison.Ordinal))
                 {
-                    o.ArgumentNotes.Add($"{args[i]}: after the game's executable, so not read by this player (Moono's options go before --); passed to the game");
+                    o.ArgumentNotes.Add($"{EpicLogin.ForLog(args[i])}: after the game's executable, so not read by this player (Moono's options go before --); passed to the game");
                     continue;
                 }
                 // Launch options without `--` (`OniMoono %command%`): the game's executable starts
@@ -363,7 +373,7 @@ namespace OniMoono.Host
                         }
                         if (!OniMoono.Host.GameTweaks.GameTweakNames.IsKnown(name))
                         {
-                            Console.Error.WriteLine($"Unknown game tweak {name}; known: all, none, exact (all but {string.Join(", ", OniMoono.Host.GameTweaks.GameTweakNames.ChangingBehaviour)}), {string.Join(", ", OniMoono.Host.GameTweaks.GameTweakNames.All)}");
+                            Console.Error.WriteLine($"Unknown game tweak {name}; known: none, performance or all (all but {string.Join(", ", OniMoono.Host.GameTweaks.GameTweakNames.CostingSpeed)}), exact (all but {string.Join(", ", OniMoono.Host.GameTweaks.GameTweakNames.ChangingBehaviour)}), {string.Join(", ", OniMoono.Host.GameTweaks.GameTweakNames.All)}");
                             return false;
                         }
                         o.GameTweaks.Add(name);
@@ -376,6 +386,7 @@ namespace OniMoono.Host
                     case "--native-dir": o.NativeDir = Path.GetFullPath(args[++i]); break;
                     case "--dump-shader": o.DumpShader = args[++i]; break;
                     case "--device-scenes": o.DeviceScenes = args[++i]; break;
+                    case "--call-scenes": o.CallScenes = true; break;
                     case "--dump-script": o.DumpScript = args[++i]; break;
                     case "--frames": o.Frames = int.Parse(args[++i]); break;
                     case "--trace-exceptions": o.TraceExceptions = true; break;
@@ -464,18 +475,6 @@ namespace OniMoono.Host
                             return false;
                         }
                         break;
-                    case "--render-scale":
-                    {
-                        var value = args[++i];
-                        if (!float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
-                            || scale is < 0.25f or > 1f)
-                        {
-                            Console.Error.WriteLine($"--render-scale takes 0.25 through 1.0, not {value}");
-                            return false;
-                        }
-                        o.RenderScale = scale;
-                        break;
-                    }
                     case "--vulkan-validation": o.VulkanValidation = true; break;
                     case "--d3d11-debug": o.D3d11Debug = true; break;
                     case "--dxgi":
@@ -505,6 +504,25 @@ namespace OniMoono.Host
                         if (!GcMode.IsChoice(o.Gc))
                         {
                             Console.Error.WriteLine($"Unknown gc {o.Gc}; known: {string.Join(", ", GcMode.Choices)}");
+                            return false;
+                        }
+                        break;
+                    case "--large-pages":
+                    {
+                        var value = args[++i];
+                        if (value is not ("on" or "off"))
+                        {
+                            Console.Error.WriteLine($"Unknown large-pages {value}; known: on, off");
+                            return false;
+                        }
+                        o.LargePages = value == "on";
+                        break;
+                    }
+                    case "--gc-pinning":
+                        o.GcPinning = args[++i];
+                        if (!GcMode.IsPinningChoice(o.GcPinning))
+                        {
+                            Console.Error.WriteLine($"Unknown gc-pinning {o.GcPinning}; known: {string.Join(", ", GcMode.PinningChoices)}");
                             return false;
                         }
                         break;
@@ -669,7 +687,7 @@ namespace OniMoono.Host
                         break;
                     // An unknown `--` option after the game's executable: the game's or a mod's.
                     case var _ when at >= gameFrom:
-                        o.ArgumentNotes.Add($"{args[i]}: not read by this player; passed to the game");
+                        o.ArgumentNotes.Add($"{EpicLogin.ForLog(args[i])}: not read by this player; passed to the game");
                         break;
                     // One of the test hooks' options, in a test build (TestHookSeam).
                     // (-1: not theirs; -2: theirs, with a wrong value they told.)
@@ -679,7 +697,7 @@ namespace OniMoono.Host
                         break;
                     default:
                         Console.Error.WriteLine($"Unknown option {args[i]}");
-                        Console.Error.WriteLine($"usage: OniMoono [--game DIR] [--log FILE] [--run-home DIR] [--load-save PATH] [--headless] [--batchmode] [--frames N] [--native-override NAME=PATH] [--trace-exceptions] [--gl-debug] [--background] [--no-focus] [--allow-multiple] [--no-forward] [--splash moo|none] [--log-pointer-hits] [--vsync-count N] [--gpu-profile] [--no-bindless] [--bindless] [--no-ui-reorder] [--input FRAME:ACTION[:ARGS]] [--input-file PATH] [--frame-stats] [--log-paths hidden|full] [--gpu default|discrete|integrated] [--renderer auto|vulkan|opengl|d3d11|metal] [--render-scale 0.25..1.0] [--vulkan-validation] [--d3d11-debug] [--dxgi on|off] [--smooth-camera [on|off]] [--smooth-camera-margin off|normal|wide] [--smooth-camera-cache on|off] [--smooth-camera-raw-input on|off] [--stall-repeats on|off] [--gc fast|low-memory] [--auto-hdr follow|on|off] [--sandbox off|relaxed|standard|strict] [--sandbox-present-game] [--sandbox-revoke] [--launcher on|off] [--install-versioned [ROOT]] [--crash-dumps on|off|full] [--crash-dialog on|off] [--no-tweaks-menu] [--max-frame-rate N[:FRAMES]] [--dump-render-textures FRAME:DIR] [-screen-width W] [-screen-height H] [-screen-fullscreen 0|1] [-window-mode exclusive|borderless|windowed] [-monitor N] [-logFile PATH] [other Unity player arguments, passed to the game] [--check-types] [--check-tweaks check|review|declare [--tweak-listings DIR]] [--check-steam check|write] [--game-tweak NAME|-NAME|all|exact|none] [--check-assets [--list-data-scripts FILE]] [--check-bind] [--check-shaders] [--device-scenes DIR] [--check-natives [--native-arch x86_64|arm64] [--native-dir DIR]] [--dump-shader NAME:DIR] [--capture FRAME:PATH[:SCALE]] [--probe-ui FRAME:X,Y] [--dump-ui FRAME:PATH] [--dump-ui-vertices PATH-SUBSTRING] [--dump-hierarchy FRAME:PATH] [--report-builtin-assets FILE] [--dump-component FRAME:PATH|TYPE] [--game-arg ARG]{TestHookSeam.Usage} [-- STEAM-COMMAND [ARG...]]");
+                        Console.Error.WriteLine($"usage: OniMoono [--game DIR] [--log FILE] [--run-home DIR] [--load-save PATH] [--headless] [--batchmode] [--frames N] [--native-override NAME=PATH] [--trace-exceptions] [--gl-debug] [--background] [--no-focus] [--allow-multiple] [--no-forward] [--splash moo|none] [--log-pointer-hits] [--vsync-count N] [--gpu-profile] [--no-bindless] [--bindless] [--no-ui-reorder] [--input FRAME:ACTION[:ARGS]] [--input-file PATH] [--frame-stats] [--log-paths hidden|full] [--gpu default|discrete|integrated] [--renderer auto|vulkan|opengl|d3d11|metal] [--vulkan-validation] [--d3d11-debug] [--dxgi on|off] [--smooth-camera [on|off]] [--smooth-camera-margin off|normal|wide] [--smooth-camera-cache on|off] [--smooth-camera-raw-input on|off] [--stall-repeats on|off] [--gc fast|low-memory] [--gc-pinning auto|on|off] [--large-pages on|off] [--auto-hdr follow|on|off] [--sandbox off|relaxed|standard|strict] [--sandbox-present-game] [--sandbox-revoke] [--launcher on|off] [--install-versioned [ROOT]] [--crash-dumps on|off|full] [--crash-dialog on|off] [--no-tweaks-menu] [--max-frame-rate N[:FRAMES]] [--dump-render-textures FRAME:DIR] [-screen-width W] [-screen-height H] [-screen-fullscreen 0|1] [-window-mode exclusive|borderless|windowed] [-monitor N] [-logFile PATH] [other Unity player arguments, passed to the game] [--check-types] [--check-tweaks check|review|declare [--tweak-listings DIR]] [--check-steam check|write] [--game-tweak NAME|-NAME|performance|exact|none] [--check-assets [--list-data-scripts FILE]] [--check-bind] [--check-shaders] [--device-scenes DIR [--call-scenes]] [--check-natives [--native-arch x86_64|arm64] [--native-dir DIR]] [--dump-shader NAME:DIR] [--capture FRAME:PATH[:SCALE]] [--probe-ui FRAME:X,Y] [--dump-ui FRAME:PATH] [--dump-ui-vertices PATH-SUBSTRING] [--dump-hierarchy FRAME:PATH] [--report-builtin-assets FILE] [--dump-component FRAME:PATH|TYPE] [--game-arg ARG]{TestHookSeam.Usage} [-- STEAM-COMMAND [ARG...]]");
                         return false;
                 }
                 // Unity's player arguments and stray words among ours, with their values: the

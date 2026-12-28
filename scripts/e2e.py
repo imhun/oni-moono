@@ -3,10 +3,12 @@
   scripts/e2e.py [--player ours|original|both] [--repeat N] [--bless] [--lanes N] [--first-lane L]
                  [--last-lane L] [--displays :88,:89 | --xvfb-run] [--no-perf-wait] [--max-wait MIN]
                  [--results PATH] [--run-id ID] [--record [--note TEXT]] [--hold | --hold-on-fail]
-                 [--list FILE] [--sandbox relaxed|standard|strict] SPEC...
+                 [--list FILE] [--sandbox relaxed|standard|strict|off] SPEC...
   --sandbox LEVEL                            ours in Moono's sandbox at LEVEL (E2E_SANDBOX), reached
                                              through its launcher (the e2e tunnel); the original as
-                                             always; its record's runs go under `sandbox`
+                                             always; its record's runs go under `sandbox`. Mod
+                                             specs (tests/e2e/mods/) default to standard, the rest
+                                             to off; `off` plays a mod spec outside it
   --list FILE                                the specs FILE names, one a line (tests/e2e/release.txt):
                                              `SPEC [ours] [player-args='ARGS']  # comment`; `ours` runs
                                              that spec in ours only, even under --player both, and
@@ -92,6 +94,7 @@ def environment():
     """The settings from the environment, else from out/local-tools/qa.env (a bash file)."""
     names = ['QA_U57_GAME', 'QA_U57_STEAM', 'E2E_ONIMCP', 'E2E_ORIGINAL', 'E2E_DRIVER', 'GALLIUM_DRIVER', 'MESA_D3D12_DEFAULT_ADAPTER_NAME', 'E2E_ORIGINAL_ENV']
     env = {n: os.environ[n] for n in names if n in os.environ}
+    link_local_tools()
     qa_env = os.path.join(ROOT, 'out', 'local-tools', 'qa.env')
     if os.path.exists(qa_env):
         script = f'root={ROOT!r}; set -a; source {qa_env!r}; ' + '; '.join(f'echo "{n}=${{{n}:-}}"' for n in names)
@@ -100,10 +103,84 @@ def environment():
             if value and name not in env:
                 env[name] = value
     if not env.get('E2E_DRIVER'):
-        default = os.path.join(ROOT, 'out', 'bin', 'E2eDriver', 'release')
-        if os.path.isdir(default):
-            env['E2E_DRIVER'] = default
+        env['E2E_DRIVER'] = os.path.join(ROOT, 'out', 'bin', 'E2eDriver', 'release')  # build_missing builds it
     return env
+
+
+def host_missing():
+    """Why ours can't start at all: no release host where scripts/run.sh looks, else None. (The
+    macOS and Windows runners start their own.)"""
+    folder = os.environ.get('ONI_PLAYER_DIR') or os.path.join(ROOT, 'out', 'bin', 'OniMoono.Host', 'release')
+    if sys.platform != 'linux' or os.path.exists(os.path.join(folder, 'OniMoono')):
+        return None
+    return f'no OniMoono in {folder} (dotnet build src/OniMoono.Host -c Release)'
+
+
+def link_local_tools(root=None):
+    """A git worktree has no out/local-tools (gitignored) of its own: a link to the main
+    checkout's, so a run there has qa.env and what it names."""
+    root = root or ROOT
+    here = os.path.join(root, 'out', 'local-tools')
+    if os.path.lexists(here):
+        return
+    git = subprocess.run(['git', '-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True)
+    main = os.path.join(os.path.dirname(git.stdout.strip()), 'out', 'local-tools') if git.returncode == 0 else here
+    if main != here and os.path.isdir(main):
+        os.makedirs(os.path.dirname(here), exist_ok=True)
+        with contextlib.suppress(FileExistsError):  # another runner's, just now
+            os.symlink(main, here)
+
+
+def builds_needed(specs, env):
+    """The builds SPECS put in their players, as {project folder: its assembly}: E2eDriver (not
+    one E2E_DRIVER names elsewhere), their test mods, and the loader mod of a Moono item."""
+    out = os.path.join(ROOT, 'out', 'bin')
+    builds = {}
+    if env.get('E2E_DRIVER') == os.path.join(out, 'E2eDriver', 'release') and any(s['from'] != MAIN_MENU or needs_driver(s) for s in specs):
+        builds['tools/E2eDriver'] = os.path.join(out, 'E2eDriver', 'release', 'E2eDriver.dll')
+    for name in sorted({m for s in specs for m in s.get('test_mods') or ()}):
+        builds['tools/' + name] = os.path.join(out, name, 'release', name + '.dll')
+    if any(s.get('moono_item') for s in specs):
+        builds['src/MoonoLoader'] = os.path.join(out, 'MoonoLoader', 'release', 'MoonoLoader.dll')
+    return builds
+
+
+def out_of_date(project, dll):
+    """Whether DLL is missing or, outside CI (whose builds are downloaded, with no meaningful
+    times), older than a file of PROJECT's folder."""
+    if not os.path.exists(dll):
+        return True
+    if os.environ.get('CI'):
+        return False
+    built = os.path.getmtime(dll)
+    return any(os.path.getmtime(os.path.join(at, n)) > built for at, _, names in os.walk(project) for n in names)
+
+
+def build_missing(specs, env):
+    """Builds what SPECS need and the checkout lacks or has out of date, before the first player
+    starts (a spec would otherwise fail on it when its turn comes, or run an old build). Why one
+    can't be built, else None."""
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, '.builds.lock'), 'a+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one runner of the checkout at a time
+        for project, dll in builds_needed(specs, env).items():
+            if not out_of_date(os.path.join(ROOT, project), dll):
+                continue
+            say(f'== building {project}')
+            home = os.path.expanduser('~/.dotnet')
+            dotnet = os.path.join(home, 'dotnet')
+            command = [dotnet if os.path.exists(dotnet) else 'dotnet', 'build', project, '-c', 'Release', '-nologo', '-v', 'quiet']
+            try:
+                result = subprocess.run(
+                    command, cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, **({'DOTNET_ROOT': home} if os.path.exists(dotnet) else {}))
+                )
+            except OSError as e:
+                return f'could not build {project}: {e}'
+            if result.returncode != 0 or not os.path.exists(dll):
+                errors = sorted({line.strip() for line in result.stdout.splitlines() if ' error ' in line}) or [(result.stdout + result.stderr).strip()[-600:]]
+                return f'could not build {project} (dotnet build {project} -c Release):\n  ' + '\n  '.join(errors[:5])
+            os.utime(dll)  # a build that changed nothing leaves the old time
+    return None
 
 
 def driver_missing(env):
@@ -182,6 +259,7 @@ TOP_KEYS = {
     'forbid_log',
     'allowed_signatures',
     'moono_item',
+    'data_folder',
 }
 # `game_args`: arguments for the game itself, after the original's own (its executable's
 # arguments) and after the game's executable in our Steam form (`-- GAME-EXECUTABLE ARGS`), which
@@ -201,12 +279,15 @@ MOONO_ITEM_ID = '3999999999'
 TEST_MODS = (
     'OverlapTestMod',
     'UnpauseProbeTestMod',
+    'ErrandsPanelProbeTestMod',
+    'NavigationProbeTestMod',
     'SelectCycleTestMod',
     'CommandLineTestMod',
     'ReachStressTestMod',
     'RailLoopTestMod',
     'RailHeatTestMod',
     'CritterTurnsTestMod',
+    'CritterCrowdTestMod',
     'BeetaTurnsTestMod',
     'TimelapseProbeTestMod',
     'TimelapseTimingTestMod',
@@ -215,9 +296,9 @@ TEST_MODS = (
     'PatchTypesTestMod',
     'SlotWrapTestMod',
     'LeakProbeTestMod',
-    'MenuWindowTestMod',
     'SimFaultTestMod',
     'MissingUpdateTestMod',
+    'CrashBlameTestMod',
 )
 # `blocked_plugins`: how a plugin of the run's copy of the install is blocked (blocked_install).
 # `stray_plugins`: paths under Plugins added to that copy, `DIR/` an empty folder, else an empty
@@ -3677,9 +3758,12 @@ class Player:
         game_args=(),
         player_args=(),
         moono_item=False,
+        data_folder=None,
+        sandbox=None,
     ):
         self.kind, self.out, self.env, self.lane = kind, out, env, lane
         self.moono_item = moono_item
+        self.data_folder = data_folder
         self.player_args = list(player_args or ())
         self.game_args = list(game_args or ())
         self.test_mods = list(test_mods or ())
@@ -3694,15 +3778,18 @@ class Player:
         self.tweaks_menu = tweaks_menu
         self.update_check = update_check
         self.home = os.path.join(out, 'home')
+        # `$ONI_RUN_HOME` in a spec's `env` is this player's run home (a folder the launcher's
+        # script picks, launcher-data-folder-custom.yaml).
+        self.extra_env = {k: v.replace('$ONI_RUN_HOME', os.path.abspath(self.home)) for k, v in self.extra_env.items()}
         self.profile = os.path.join(self.home, *PROFILE)
         self.log = os.path.join(out, 'player.log' if kind == 'original' else 'stdout.txt')
         self.save_dir = os.path.join(self.profile, 'save_files', 'e2e')
         self.fixture = fixture and os.path.join(self.save_dir, os.path.basename(fixture))
         self.display = self.xauthority = None
         self.process = self.xvfb = self.wm = self.scope = None
-        # E2E_SANDBOX (--sandbox LEVEL): ours runs in Moono's sandbox, reached through its
-        # launcher (Tunnel); the original never is.
-        self.sandbox = sandbox_level() if kind == 'ours' else None
+        # SANDBOX (sandbox_level: --sandbox LEVEL, else Standard for a mod spec): ours runs in
+        # Moono's sandbox, reached through its launcher (Tunnel); the original never is.
+        self.sandbox = sandbox if kind == 'ours' else None
         self.tunnel = self.tunnel_log = None
         self.watchdog = Watchdog(self)
         self.sampler = None
@@ -3743,22 +3830,28 @@ class Player:
         self.option_files = write_options(self.profile, self.mods, options or {})
         # OniMcp's options: the lane's port, JSON tool text, and none of its own gameplay policies
         # (it turns the global auto-disinfect off and dismisses tutorial notifications by default).
-        with open(os.path.join(self.profile, 'OniMcpConfig.json'), 'w') as f:
-            json.dump(
-                {
-                    'SecurityMigrationVersion': 1,
-                    'Host': 'localhost',
-                    'Port': lane.mcp_port,
-                    # The lane's token on every request (Mcp): a browser page reaching the port
-                    # (DNS rebinding, another local page's origin) is refused.
-                    'AuthEnabled': True,
-                    'AuthToken': lane.mcp_token,
-                    'GlobalAutoDisinfectDisabled': False,
-                    'AutoDismissTutorialNotifications': False,
-                    'ToolTextFormat': 'json',
-                },
-                f,
-            )
+        # In the profile (Application.persistentDataPath, which OniMcp reads first) and in its mod
+        # folder, which it reads next: a spec that moves the game data folder elsewhere
+        # (launcher-data-folder-custom.yaml) takes the profile's copy along, and the mod's moves
+        # with the mods.
+        onimcp_folder = os.path.join(self.profile, 'mods', 'Local', 'OniMcp')
+        for config in [self.profile] + ([onimcp_folder] if os.path.isdir(onimcp_folder) else []):
+            with open(os.path.join(config, 'OniMcpConfig.json'), 'w') as f:
+                json.dump(
+                    {
+                        'SecurityMigrationVersion': 1,
+                        'Host': 'localhost',
+                        'Port': lane.mcp_port,
+                        # The lane's token on every request (Mcp): a browser page reaching the port
+                        # (DNS rebinding, another local page's origin) is refused.
+                        'AuthEnabled': True,
+                        'AuthToken': lane.mcp_token,
+                        'GlobalAutoDisinfectDisabled': False,
+                        'AutoDismissTutorialNotifications': False,
+                        'ToolTextFormat': 'json',
+                    },
+                    f,
+                )
         with open(os.path.join(self.profile, 'kplayerprefs.yaml'), 'w') as f:
             f.write(
                 translation_prefs(translation, language) + f'ints:\n  ResolutionWidth: {WIDTH}\n  ResolutionHeight: {HEIGHT}\n'
@@ -3945,7 +4038,39 @@ class Player:
             'staticID': mod_yaml_value(source, 'staticID') or wid,
         }
 
+    # What stays in Linux's default data folder (Unity's persistent data folder) when the game's
+    # data moves, as the host's DataFolder.Stays has it.
+    DATA_STAYS = ('prefs', 'oni-moono', 'oni-brutal', 'Agreements', 'cache', 'Unity')
+
+    def place_data_folder(self, native=os.path.abspath, local_data=('local', 'share')):
+        """`data_folder: {start: DIR, default: {PATH: TEXT}}` (ours): the launcher's game data folder
+        set before the start, as a move would leave it. The profile's game data is in
+        RUN_HOME/DIR/Klei/OxygenNotIncluded, recorded in the run home's
+        LOCAL_DATA/oni-moono/data-folder.json (`native` gives the path the host reads), and the
+        default folder (the profile) holds only `default`'s files, as a run of the original game
+        there leaves them (launcher-data-folder-merge.yaml). Once, at the first start."""
+        spec = self.data_folder
+        if not spec or self.kind != 'ours' or getattr(self, 'data_placed', False):
+            return
+        self.data_placed = True
+        custom = os.path.join(self.home, *spec['start'].split('/'), 'Klei', 'OxygenNotIncluded')
+        os.makedirs(custom, exist_ok=True)
+        stays = self.DATA_STAYS if PROFILE[0] == 'config' else ()
+        for name in os.listdir(self.profile):
+            if name not in stays and not (name.startswith('Player') and name.endswith('.log')):
+                shutil.move(os.path.join(self.profile, name), os.path.join(custom, name))
+        for rel, text in (spec.get('default') or {}).items():
+            path = os.path.join(self.profile, *rel.split('/'))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
+        record = os.path.join(self.home, *local_data, 'oni-moono', 'data-folder.json')
+        os.makedirs(os.path.dirname(record), exist_ok=True)
+        with open(record, 'w') as f:
+            json.dump({'folder': native(os.path.realpath(custom))}, f)
+
     def start(self):
+        self.place_data_folder()
         for port in (self.lane.mcp_port, self.lane.driver_port):
             if port_open(port):
                 raise SpecFailure(f'port {port} is already in use (another session?)')
@@ -4010,19 +4135,20 @@ class Player:
                 if self.sandbox:
                     raise SpecFailure('the sandbox lane does not run a spec that alters the install (blocked_plugins, stray_plugins, game_settings)')
                 game = blocked_install(game, self.blocked_plugins, install, self.stray_plugins, self.game_settings)
+            # The launcher's records (the sandbox's policy and block log, the game data folder's
+            # data-folder.json) and the sandboxed game's caches go in the run's home
+            # (XDG_DATA_HOME), not the user's ~/.local/share, which every other run would read.
+            os.makedirs(os.path.join(self.home, 'local', 'share'), exist_ok=True)
+            env['XDG_DATA_HOME'] = os.path.join(self.home, 'local', 'share')
             if self.sandbox:
                 game = sandbox_game(game)
                 # The launcher's standard streams carry the e2e tunnel (Tunnel); pages and
                 # folders the game asks for are checked by the launcher, never shown, and
-                # written to opened-urls.txt as the stand-in opener writes them. The
-                # launcher's policy, block log and the game's caches go in the run's home
-                # (XDG_DATA_HOME), not the user's.
-                os.makedirs(os.path.join(self.home, 'local', 'share'), exist_ok=True)
+                # written to opened-urls.txt as the stand-in opener writes them.
                 env.update(
                     ONI_TEST_SANDBOX_TUNNEL='stdio',
                     ONI_MOONO_SANDBOX_NO_OPEN='1',
                     ONI_TEST_SANDBOX_OPENED=env['E2E_OPENED_URLS'],
-                    XDG_DATA_HOME=os.path.join(self.home, 'local', 'share'),
                 )
             env.update(ONI_GAME_DIR=game, ONI_RUN_HOME=self.home, ONI_CONFIG='release')
             # The main menu's update check reads the spec's releases file, as this tag (else
@@ -4410,14 +4536,31 @@ def original_player(executable, lane, root=OUT):
 
 
 SANDBOX_LEVELS = ('relaxed', 'standard', 'strict')
+# The level a mod spec (tests/e2e/mods/) plays ours at when neither --sandbox nor E2E_SANDBOX
+# says: mod compatibility is judged in the sandbox. Other specs play outside it, as players do
+# by default.
+MOD_SPEC_SANDBOX = 'standard'
 
 
-def sandbox_level():
-    """E2E_SANDBOX: the sandbox level ours runs at (--sandbox LEVEL), or None."""
-    level = os.environ.get('E2E_SANDBOX') or None
-    if level and level not in SANDBOX_LEVELS:
-        raise SpecFailure(f'E2E_SANDBOX is {level!r}: relaxed, standard or strict')
-    return level
+def alters_install(spec):
+    """Whether SPEC alters the install (blocked_plugins, stray_plugins, game_settings), which the
+    sandbox lane does not play."""
+    return bool(spec.get('blocked_plugins') or spec.get('stray_plugins') or spec.get('game_settings'))
+
+
+def sandbox_level(spec=None, level=None):
+    """The sandbox level ours plays SPEC at, or None (outside the sandbox): LEVEL (a caller's
+    choice, as mod-sweep's), else E2E_SANDBOX (--sandbox LEVEL), else MOD_SPEC_SANDBOX for a mod
+    spec that does not alter the install (one that does plays outside it), else None. `off` is
+    None."""
+    level = level or os.environ.get('E2E_SANDBOX') or None
+    if level and level not in SANDBOX_LEVELS + ('off',):
+        raise SpecFailure(f'the sandbox level is {level!r}: relaxed, standard, strict or off')
+    if level:
+        return None if level == 'off' else level
+    if spec and (spec.get('path') or '').startswith('mods/') and not alters_install(spec):
+        return MOD_SPEC_SANDBOX
+    return None
 
 
 def sandbox_game(source):
@@ -5085,8 +5228,11 @@ def point_latest(folder, target):
 class Run:
     """One spec in one player: the step interpreter."""
 
-    def __init__(self, spec, kind, index, env, lane, log, perf_wait=True, original_values=None, hold=None, run_id=None):
+    def __init__(self, spec, kind, index, env, lane, log, perf_wait=True, original_values=None, hold=None, run_id=None, sandbox=None):
         self.spec, self.kind, self.index, self.env, self.lane, self.log = spec, kind, index, env, lane, log
+        # Ours' sandbox level (sandbox_level): SANDBOX (relaxed, standard, strict or off) wins
+        # over E2E_SANDBOX and the mod specs' default.
+        self.sandbox = sandbox_level(spec, sandbox) if kind == 'ours' else None
         self.run_id = run_id or new_run_id()
         self.out = run_folder(spec['name'], self.run_id, kind, index)
         self.perf_wait = perf_wait
@@ -5669,6 +5815,9 @@ class Run:
     def state_value(self, expr):
         if expr.startswith('file:'):
             path = os.path.join(self.player.profile, expr[5:])
+            # (A `*` matches as glob does: a kept folder named for the day, `.replaced-*`.)
+            if '*' in path:
+                path = (sorted(glob.glob(path)) or [path])[0]
             if not os.path.exists(path):
                 return None
             if os.path.isdir(path):
@@ -5930,6 +6079,8 @@ class Run:
                 test_mods=spec.get('test_mods', ()),
                 game_args=spec.get('game_args', ()),
                 moono_item=spec.get('moono_item', False),
+                data_folder=spec.get('data_folder'),
+                sandbox=self.sandbox,
             )
             self.mcp.on_reply = self.player.watchdog.progress
             records = open(os.path.join(self.out, 'results.jsonl'), 'w')
@@ -6198,6 +6349,20 @@ def fnmatch_name(name, pattern):
 
 
 # ---------------------------------------------------------------- differential checks (§5.3)
+
+
+def first_log_lines(log, patterns, width=240):
+    """The first line each pattern matches in the log, cut to `width` characters (our engine's
+    messages; a compiler's error past its first line stays out)."""
+    text = open(log, encoding='utf-8', errors='replace').read() if log and os.path.exists(log) else ''
+    found = {}
+    for p in patterns:
+        m = re.search(p, text, re.M)
+        if m:
+            start = text.rfind('\n', 0, m.start()) + 1
+            end = text.find('\n', m.end())
+            found[p] = text[start : end if end >= 0 else len(text)][:width]
+    return found
 
 
 def log_matches(log, patterns):
@@ -6680,8 +6845,8 @@ def parse_args(argv):
         except ValueError:
             raise SpecError('--max-wait takes minutes')
     if opts['sandbox'] is not None:
-        if opts['sandbox'] not in SANDBOX_LEVELS:
-            raise SpecError('--sandbox is relaxed, standard or strict')
+        if opts['sandbox'] not in SANDBOX_LEVELS + ('off',):
+            raise SpecError('--sandbox is relaxed, standard, strict or off')
         # The players read it (Player.sandbox), as they read E2E_PLAYER_ARGS.
         os.environ['E2E_SANDBOX'] = opts['sandbox']
     if opts['run_id'] is not None and not re.fullmatch(r'[\w.-]+', opts['run_id']):
@@ -6760,10 +6925,7 @@ def main(argv):
     needed = ['QA_U57_GAME', 'QA_U57_STEAM', 'E2E_ONIMCP'] + (['E2E_ORIGINAL'] if 'original' in kinds else [])
     missing = [n for n in needed if not env.get(n)]
     if missing:
-        print('e2e: skipped, needs ' + ', '.join(missing) + ' (out/local-tools/qa.env)')
-        return 0
-    if driver_missing(env) and any(spec['from'] != MAIN_MENU or needs_driver(spec) for spec in specs):
-        print(f'e2e: {driver_missing(env)}')
+        print('e2e: nothing ran, needs ' + ', '.join(missing) + ' (out/local-tools/qa.env)')
         return 2
     if 'original' in kinds and 'ours' in kinds:
         mismatch = install_mismatch(env['QA_U57_GAME'], os.path.dirname(os.path.abspath(env['E2E_ORIGINAL'])))
@@ -6777,6 +6939,14 @@ def main(argv):
     granted = runq_lanes()
     if os.environ.get('RUNQ_JOB'):
         opts['perf_wait'] = False
+    problem = build_missing(specs, env)
+    if not problem and any(spec['from'] != MAIN_MENU or needs_driver(spec) for spec in specs):
+        problem = driver_missing(env)
+    if not problem and 'ours' in kinds:
+        problem = host_missing()
+    if problem:
+        print(f'e2e: nothing ran, {problem}')
+        return 2
     ensure_fixtures(specs, log=say)
     # Its players and Xvfbs end with it, however it ends (see "leftovers").
     install_teardown()
@@ -6791,8 +6961,8 @@ def main(argv):
     def process(job, lane, log):
         spec, kind, index = job['spec'], job['kind'], job['index']
         record = {'spec': spec['name'], 'player': kind, 'index': index, 'mods': spec['mods'], 'run': run_id, 'started': time.strftime('%Y-%m-%dT%H:%M:%S')}
-        if kind == 'ours' and sandbox_level():
-            record['sandbox'] = sandbox_level()
+        if kind == 'ours' and sandbox_level(spec):
+            record['sandbox'] = sandbox_level(spec)
         with state:
             originals = [results[d] for d in job['after'] if d in results]
         reference = None
@@ -6865,6 +7035,7 @@ def main(argv):
         forbidden = [p for p, found in log_matches(result['log'], spec.get('forbid_log', [])).items() if found]
         if forbidden:
             reasons.append('forbidden log lines present: ' + ', '.join(forbidden))
+            reasons += [f'  first {p!r} line: {line}' for p, line in first_log_lines(result['log'], forbidden).items()]
         record['findings'] = checks.get('findings', [])
         record.update(verdict='fail' if reasons else 'warn' if record['findings'] else 'pass', reasons=reasons)
         if opts['bless'] and kind == 'original' and not result['outcome'] and index == 1:
@@ -6945,6 +7116,9 @@ def main(argv):
             saved = update_record(spec, records, opts['note'])
             say(f'== {spec["name"]}: {saved["verdict"]} ({saved["why"]}), in {os.path.relpath(os.path.join(RESULTS, spec["name"] + ".json"), ROOT)}')
     failures = sum(1 for r in records if r['verdict'] == 'fail')
+    skipped = sorted({f'{r["spec"]} ({r["reasons"][0]})' for r in records if r['verdict'] == 'skipped'})
+    if skipped:
+        say(f'== {len(skipped)} skipped: ' + '; '.join(skipped))
     say(f'== {failures} failure(s); results in {results_path}')
     return 1 if failures else 0
 

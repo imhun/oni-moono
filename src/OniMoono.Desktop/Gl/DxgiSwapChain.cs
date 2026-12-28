@@ -432,10 +432,13 @@ namespace OniMoono.Desktop.Gl
             else
             {
                 MeasureRefresh();
+                waits.Presented(swapChain, LastWait, Interlocked.Read(ref refreshPeriod), VsyncForcedOff ? 0 : interval);
                 FramePacing.PacedPresent(Interlocked.Read(ref refreshPeriod));
             }
             return true;
         }
+
+        readonly PresentWaits waits = new("present", EngineLog.Engine);
 
         /// Repeats presented (StallRepeats).
         public int RepeatsPresented { get; private set; }
@@ -528,7 +531,7 @@ namespace OniMoono.Desktop.Gl
                 {
                     var request = new Dxgi.DisplayConfigSourceName { Header = new() { Type = Dxgi.DisplayConfigGetSourceName, Size = 84, Adapter = p[i].SourceAdapter, Id = p[i].SourceId } };
                     if (Dxgi.DisplayConfigGetDeviceInfo(&request.Header) != 0) continue;
-                    if (new string(request.GdiName, 0, 32).TrimEnd('\0') != name) continue;
+                    if (Dxgi.Terminated(new ReadOnlySpan<char>(request.GdiName, 32)) != name) continue;
                     uint num = p[i].RefreshNumerator, den = p[i].RefreshDenominator;
                     if (num == 0 || den == 0) return 0;
                     long period = (long)((double)den / num * Stopwatch.Frequency);
@@ -562,6 +565,7 @@ namespace OniMoono.Desktop.Gl
         public void Dispose()
         {
             FramePacing.UnpacedPresent();
+            waits.Release();
             Dxgi.Release(ref backBuffer);
             Dxgi.Release(ref swapChain2);
             Dxgi.Release(ref swapChain);

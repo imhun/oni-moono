@@ -1,4 +1,4 @@
-<!-- translated from README.md blob 24ce310bb5dfc69225d5ff64de1d9d3f57457319 -->
+<!-- translated from README.md blob 0bb4067279f151444138bba524f735fd82d23e79 -->
 # Moono
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Español](README.es.md) | Tiếng Việt
@@ -7,9 +7,11 @@ Bản thay thế không chính thức cho tầng Unity của *Oxygen Not Include
 
 <p align="center"><img src="docs/images/moo-comet.webp" alt="Một chú bò bay rơi xuống như sao chổi" height="240"></p>
 
-Mình làm dự án này chủ yếu cho vui, để thử xem *Oxygen Not Included* có thể chạy mượt tới mức nào khi đưa lên .NET runtime hiện đại (CoreCLR). Ý tưởng này ấp ủ cũng lâu rồi, nhưng trước giờ mấy bộ render bằng C# sẵn có chẳng cái nào làm mình thấy ưng bụng. Đúng lúc [BRUTAL](https://github.com/ahwootech/BRUTAL) mở mã nguồn, thế là có cớ để lôi món đồ chơi mới này ra vọc.
+Mình làm dự án này chủ yếu cho vui, để thử xem *Oxygen Not Included* có thể chạy mượt tới mức nào khi đưa lên .NET runtime hiện đại (CoreCLR).
 
 Moono chạy thẳng các file DLL gốc của Klei, chỉ can thiệp patch lúc nạp vào bộ nhớ ở những điểm mà Mono và .NET [khác nhau](docs/ARCHITECTURE.md). Toàn bộ những gì các DLL này gọi từ Unity đều được viết lại trong dự án này.
+
+Ngoài hiệu năng, Moono còn bổ sung những tính năng nền tảng mà bản gốc không có: một sandbox bảo mật tùy chọn để giới hạn những file, chương trình và trang web mà mod có thể truy cập, một launcher riêng và trình quản lý mod tích hợp.
 
 ## Cài đặt
 
@@ -180,9 +182,42 @@ Muốn xem số liệu chi tiết hơn, đọc thêm tại [docs/PERFORMANCE.md]
 
 Moono còn tối ưu thêm nhiều đoạn code của chính game. Phần lớn không đụng chạm gameplay nên được bật sẵn; có 5 tweak có thay đổi cơ chế game nên mặc định tắt. Bạn có thể bật/tắt tùy ý trong mục **Moono Tweaks** ở menu chính. Danh sách chi tiết xem tại [docs/TWEAKS.md](docs/TWEAKS.md).
 
-![Menu chính với nút Moono Tweaks bên dưới Mods](docs/images/main-menu.png)
+![Menu chính với nút Moono Tweaks bên dưới Mods](docs/images/main-menu.webp)
 
-<p align="center"><img src="docs/images/moono-tweaks.png" alt="Màn hình Moono Tweaks với danh sách các tinh chỉnh" /></p>
+<p align="center"><img src="docs/images/moono-tweaks.webp" alt="Màn hình Moono Tweaks với danh sách các tinh chỉnh" /></p>
+
+## Launcher
+
+Moono có một launcher tùy chọn, là cửa sổ mở ra trước khi vào game. Trong đó bạn có thể:
+
+- vào game, chơi tiếp colony gần nhất hoặc load một save khác
+- bật/tắt mod, đổi cài đặt của mod và xem mod nào có bản cập nhật
+- chọn lúc cập nhật mod: trong game như bình thường, trước khi vào game, hoặc tự cập nhật bằng tay
+- thêm mod từ Workshop hoặc GitHub, và đưa mod về phiên bản cũ mà launcher đã giữ lại
+- đọc phân tích bảo mật của [onimaxxing](https://onimaxxing.com) cho mod trên Workshop
+- đổi cài đặt đồ họa và các tweak
+
+Mặc định launcher tắt. Để bật, mở **Moono Tweaks** ở menu chính rồi bật **Dùng trình khởi chạy Moono** trong mục Hệ thống. Xem thêm tại [docs/LAUNCHER.md](docs/LAUNCHER.md).
+
+![Trang Play của launcher: colony gần nhất với các nút Play, Continue và Load, hai bản cập nhật mod và một trang web bị chặn](docs/images/launcher-play.webp)
+
+![Trang Mods của launcher: danh sách mod kèm bản cập nhật, chi tiết và phân tích bảo mật của mod đang chọn](docs/images/launcher-mods.webp)
+
+![Trang Simulation của launcher: các tweak kèm công tắc, tác dụng và mức cải thiện](docs/images/launcher-tweaks.webp)
+
+## Sandbox bảo mật
+
+Mod trong Oxygen Not Included vốn dĩ không an toàn, vì mod làm được mọi thứ trên máy bạn mà game làm được. Nghĩa là một mod độc hại có thể tải code từ máy chủ từ xa về chạy và làm đủ trò xấu, như đánh cắp token đăng nhập để mạo danh bạn hay mã hóa file cá nhân của bạn (ransomware). Mod có lỗ hổng bảo mật cũng có thể khiến máy bạn bị người lạ trên mạng xâm nhập.
+
+Sandbox bảo mật tùy chọn không cho game khởi chạy chương trình khác hay truy cập file ngoài các thư mục của game, đồng thời hạn chế truy cập internet. Mức sandbox quyết định game truy cập được trang web nào:
+
+- **Relaxed**: mọi trang web
+- **Standard**: các trang của game, các trang mod hay dùng và những trang bạn cho phép
+- **Strict**: các trang của game và những trang bạn cho phép
+
+Trang Sandbox của launcher liệt kê những gì đã bị chặn trong tuần qua theo từng mod, kèm nút để cho phép.
+
+![Trang Sandbox của launcher: bốn mức, những gì vừa bị chặn, các URL và thư mục được phép](docs/images/launcher-sandbox.webp)
 
 ## Tương thích file Save
 
@@ -198,7 +233,7 @@ File save có thể nặng hơn khoảng 14% vì `fast-save-compression` ưu ti�
 
 Chắc là được. Thời đại AI agent bây giờ, bản prototype đầu tiên mình dựng chỉ mất khoảng 5 ngày, nên nó không còn là chuyện bất khả thi như ngày xưa nữa.
 
-Tuy vậy, phần lớn mức tăng hiệu năng đến từ bản thân CoreCLR — thứ mà sớm muộn Unity 7 cũng sẽ mang lại cho bản gốc khi chuyển sang CoreCLR (dù vẫn đang ở trạng thái Soon™ nhiều năm nay).
+Tuy vậy, một phần mức tăng hiệu năng đến từ bản thân CoreCLR — thứ mà sớm muộn Unity 7 cũng sẽ mang lại cho bản gốc khi chuyển sang CoreCLR (dù vẫn đang ở trạng thái Soon™ nhiều năm nay).
 
 Hơn nữa, dự án này chỉ dựng lại vừa đủ những gì game cần để chạy. Nếu bỏ Unity, Klei sẽ mất toàn bộ hệ sinh thái phục vụ phát triển game:
 - Unity Editor
@@ -207,9 +242,7 @@ Hơn nữa, dự án này chỉ dựng lại vừa đủ những gì game cần 
 - Các công cụ profile và debug
 - Toàn bộ kinh nghiệm tích lũy nhiều năm của team về cách Unity vận hành
 
-Vì thế, chỉ khi nào CoreCLR của Unity 7 không kéo hiệu năng lên gần mức này thì mới đáng cân nhắc hướng đi như Moono.
-
-Còn các tweak tối ưu thì khác: về lý thuyết hoàn toàn có thể áp dụng cho bản gốc, dù mình chưa đo thử trên Mono nên chưa rõ mức cải thiện sẽ ra sao. Riêng phần tăng tốc từ phía engine thì chịu, vì muốn làm trên bản gốc phải build lại Unity từ mã nguồn.
+Còn các tweak tối ưu thì khác: về lý thuyết hoàn toàn có thể áp dụng cho bản gốc, dù mình chưa đo thử trên Mono nên chưa rõ mức cải thiện sẽ ra sao. Riêng phần tăng tốc từ phía engine thì không thể đưa sang Unity player, vì phải viết lại rất nhiều, với quy mô tương tự Moono.
 
 ## Đóng góp
 
@@ -235,7 +268,6 @@ Nếu dùng Steam bản Snap trên Linux, cả hai đường dẫn trên nằm d
 
 All rights reserved.
 
-Xây dựng trên nền [BRUTAL](https://github.com/ahwootech/BRUTAL), Copyright (c) 2024 Ahwoo Limited.
 *Oxygen Not Included* thuộc bản quyền © Klei Entertainment. Moono là dự án không chính thức, không liên kết và không được bảo trợ bởi Klei Entertainment, Unity Technologies hay dự án Mono.
 
 Moono được viết hoàn toàn không đụng tới mã nguồn của Unity: không dùng Unity C# reference source, không dịch ngược (decompile) DLL của Unity hay disassemble engine binary. Các gói UI của Unity (uGUI, TextMeshPro, Timeline) đều được cài đặt lại theo hướng clean-room: quan sát hành vi từ bên ngoài, viết đặc tả tại [docs/cleanroom](docs/cleanroom), rồi tự code lại từ đặc tả đó. Một số đoạn mã nguồn mở khác (Mono, Mesa, SGI's GLU) được dùng theo giấy phép riêng; chi tiết xem trong [NOTICE.txt](NOTICE.txt) và [docs/LICENSING.md](docs/LICENSING.md).

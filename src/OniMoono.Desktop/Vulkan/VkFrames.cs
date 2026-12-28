@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Brutal.VulkanApi;
-using Brutal.VulkanApi.Vma;
-
+using static OniMoono.Desktop.Vulkan.Vk;
 using OniMoono.Desktop.Gl;
 
 namespace OniMoono.Desktop.Vulkan
@@ -11,7 +9,7 @@ namespace OniMoono.Desktop.Vulkan
     internal sealed unsafe class VkBufferAlloc
     {
         public VkBuffer Buffer;
-        public VmaAllocation Allocation;
+        public nint Allocation;
         public byte* Mapped;
         public long Size;
 
@@ -25,7 +23,7 @@ namespace OniMoono.Desktop.Vulkan
         public void Relabel(string to)
         {
             if (kind != null && kind.EndsWith(VkMemoryPlacement.SystemMemory, StringComparison.Ordinal)) to += VkMemoryPlacement.SystemMemory;
-            if (Buffer.IsNull() || to == kind) return;
+            if (Buffer.IsNull || to == kind) return;
             VideoMemoryLedger.Add(kind, -bytes, -1);
             kind = to;
             VideoMemoryLedger.Add(kind, bytes, 1);
@@ -34,32 +32,34 @@ namespace OniMoono.Desktop.Vulkan
         public static VkBufferAlloc Create(VkContext vk, long size, VkBufferUsageFlags usage, bool hostWrite, bool allowTransferInstead = false, bool readback = false,
             bool preferHost = false, string kind = "other buffers")
         {
-            var info = new VkBufferCreateInfo { Size = (Brutal.ByteSize64)size, Usage = usage, SharingMode = VkSharingMode.Exclusive };
-            var flags = VmaAllocationCreateFlags.None;
-            if (readback) flags = VmaAllocationCreateFlags.HostAccessRandomBit | VmaAllocationCreateFlags.MappedBit;
-            else if (hostWrite) flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit
-                                        | (allowTransferInstead ? VmaAllocationCreateFlags.HostAccessAllowTransferInsteadBit : 0);
-            var alloc = new VmaAllocationCreateInfo { Usage = preferHost ? VmaMemoryUsage.AutoPreferHost : VmaMemoryUsage.Auto, Flags = flags };
-            var result = vk.Allocator.CreateBuffer(info, alloc, out var buffer, out var allocation, out var allocationInfo);
-            VkCheck.Ok(result, "vmaCreateBuffer");
-            var made = new VkBufferAlloc { Buffer = buffer, Allocation = allocation, Mapped = (byte*)allocationInfo.PMappedData.Pointer, Size = size };
-            made.bytes = (long)allocationInfo.Size.Value;
-            made.kind = VkMemoryPlacement.Note(vk, $"buffers for {usage}", $"a buffer of {size} bytes", kind, allocationInfo.MemoryType, made.bytes,
+            var info = new VkBufferCreateInfo { Size = (ulong)size, Usage = usage, SharingMode = VkSharingMode.Exclusive };
+            uint flags = 0;
+            if (readback) flags = Vma.AllocationCreateHostAccessRandomBit | Vma.AllocationCreateMappedBit;
+            else if (hostWrite) flags = Vma.AllocationCreateHostAccessSequentialWriteBit | Vma.AllocationCreateMappedBit
+                                        | (allowTransferInstead ? Vma.AllocationCreateHostAccessAllowTransferInsteadBit : 0);
+            var alloc = new Vma.AllocationCreateInfo { usage = preferHost ? Vma.MemoryUsageAutoPreferHost : Vma.MemoryUsageAuto, flags = flags };
+            VkBuffer buffer;
+            nint allocation;
+            Vma.AllocationInfo allocated;
+            VkCheck.Ok(Vma.vmaCreateBuffer(vk.Allocator, &info, &alloc, &buffer, &allocation, &allocated), "vmaCreateBuffer");
+            var made = new VkBufferAlloc { Buffer = buffer, Allocation = allocation, Mapped = (byte*)allocated.pMappedData, Size = size };
+            made.bytes = (long)allocated.size;
+            made.kind = VkMemoryPlacement.Note(vk, $"buffers for {usage}", $"a buffer of {size} bytes", kind, allocated.memoryType, made.bytes,
                 expectHost: preferHost || readback);
             VideoMemoryLedger.Add(made.kind, made.bytes, 1);
             return made;
         }
 
         /// Host writes made visible to the device (a no-op on coherent memory).
-        public void Flush(VkContext vk, long size = -1) => VkCheck.Ok(vk.Allocator.FlushAllocation(Allocation, default, new Brutal.ByteSize((nuint)(size < 0 ? Size : size))), "vmaFlushAllocation");
+        public void Flush(VkContext vk, long size = -1) => VkCheck.Ok(Vma.vmaFlushAllocation(vk.Allocator, Allocation, 0, (ulong)(size < 0 ? Size : size)), "vmaFlushAllocation");
 
         /// Device writes made visible to the host (a no-op on coherent memory).
-        public void Invalidate(VkContext vk) => VkCheck.Ok(vk.Allocator.InvalidateAllocation(Allocation, default, new Brutal.ByteSize((nuint)Size)), "vmaInvalidateAllocation");
+        public void Invalidate(VkContext vk) => VkCheck.Ok(Vma.vmaInvalidateAllocation(vk.Allocator, Allocation, 0, (ulong)Size), "vmaInvalidateAllocation");
 
         public void Destroy(VkContext vk)
         {
-            if (Buffer.IsNull()) return;
-            vk.Allocator.DestroyBuffer(Buffer, Allocation);
+            if (Buffer.IsNull) return;
+            Vma.vmaDestroyBuffer(vk.Allocator, Buffer, Allocation);
             Buffer = default;
             VideoMemoryLedger.Add(kind, -bytes, -1);
         }
@@ -94,7 +94,7 @@ namespace OniMoono.Desktop.Vulkan
         sealed class Slot
         {
             public VkCommandPool Pool;
-            public readonly List<CommandBuffer> Buffers = new();
+            public readonly List<VulkanCommands> Buffers = new();
             public int NextBuffer;
             public VkFence Fence;
             public bool Pending;
@@ -118,7 +118,7 @@ namespace OniMoono.Desktop.Vulkan
         readonly Slot[] slots = new Slot[InFlight];
         readonly PoolReserve<VkDescriptorPool> descriptorPools;
         int current;
-        CommandBuffer main, uploads;
+        VulkanCommands main, uploads;
         bool mainOpen, uploadsOpen;
         readonly VkBufferUsageFlags streamUsage = VkBufferUsageFlags.TransferSrcBit | VkBufferUsageFlags.UniformBufferBit
             | VkBufferUsageFlags.VertexBufferBit | VkBufferUsageFlags.IndexBufferBit | VkBufferUsageFlags.StorageBufferBit;
@@ -144,15 +144,15 @@ namespace OniMoono.Desktop.Vulkan
         public VkFrames(VkContext vk)
         {
             this.vk = vk;
-            uniformAlignment = Math.Max(16, (long)vk.Limits.MinUniformBufferOffsetAlignment.Value);
+            uniformAlignment = Math.Max(16, (long)vk.Limits.MinUniformBufferOffsetAlignment);
             timestamps = vk.Limits.TimestampComputeAndGraphics && vk.Limits.TimestampPeriod > 0;
             timestampPeriodNs = vk.Limits.TimestampPeriod;
             for (int i = 0; i < InFlight; i++)
             {
                 var s = slots[i] = new Slot { Index = i };
-                s.Pool = vk.Device.CreateCommandPool(new VkCommandPoolCreateInfo { QueueFamilyIndex = vk.QueueFamily, Flags = VkCommandPoolCreateFlags.TransientBit }, null);
-                s.Fence = vk.Device.CreateFence(new VkFenceCreateInfo(), null);
-                if (timestamps) s.Timestamps = vk.Device.CreateQueryPool(new VkQueryPoolCreateInfo { QueryType = VkQueryType.Timestamp, QueryCount = 2 }, null);
+                s.Pool = vk.Device.CreateCommandPool(new VkCommandPoolCreateInfo { QueueFamilyIndex = vk.QueueFamily, Flags = VkCommandPoolCreateFlags.TransientBit });
+                s.Fence = vk.Device.CreateFence(new VkFenceCreateInfo());
+                if (timestamps) s.Timestamps = vk.Device.CreateQueryPool(new VkQueryPoolCreateInfo { QueryType = VkQueryType.Timestamp, QueryCount = 2 });
                 // Descriptor pools made with the device, with a spare in reserve (PoolReserve):
                 // amdvlk aborts in vkCreateDescriptorPool when video memory is out.
                 s.DescriptorPools.Add(MakeDescriptorPool());
@@ -164,7 +164,7 @@ namespace OniMoono.Desktop.Vulkan
         Slot Current => slots[current];
 
         /// The batch's rendering command buffer, begun on first use.
-        public CommandBuffer Main
+        public VulkanCommands Main
         {
             get
             {
@@ -176,8 +176,8 @@ namespace OniMoono.Desktop.Vulkan
                     if (timestamps && !s.TimestampsWritten)
                     {
                         // The frame's first command: the start of its GPU time.
-                        vk.Device.PInvoke.vkCmdResetQueryPool.Invoke(main.Handle, s.Timestamps, 0, 2);
-                        vk.Device.PInvoke.vkCmdWriteTimestamp2.Invoke(main.Handle, VkPipelineStageFlags2.TopOfPipeBit, s.Timestamps, 0);
+                        vk.Device.Fn.vkCmdResetQueryPool(main.Handle, s.Timestamps, 0, 2);
+                        vk.Device.Fn.vkCmdWriteTimestamp2(main.Handle, VkPipelineStageFlags2.TopOfPipeBit, s.Timestamps, 0);
                         s.TimestampsWritten = true;
                         Profile?.BeginFrame(main, s.Index);
                     }
@@ -189,7 +189,7 @@ namespace OniMoono.Desktop.Vulkan
         public bool MainOpen => mainOpen;
 
         /// The batch's upload command buffer (executed before Main), begun on first use.
-        public CommandBuffer Uploads
+        public VulkanCommands Uploads
         {
             get
             {
@@ -202,20 +202,19 @@ namespace OniMoono.Desktop.Vulkan
             }
         }
 
-        CommandBuffer Begin()
+        VulkanCommands Begin()
         {
             var s = Current;
-            CommandBuffer cb;
+            VulkanCommands cb;
             if (s.NextBuffer < s.Buffers.Count) cb = s.Buffers[s.NextBuffer];
             else
             {
-                cb = Brutal.VulkanApi.Abstractions.DeviceExtensions.AllocateCommandBuffer(vk.Device,
-                    new VkCommandBufferAllocateInfo { CommandPool = s.Pool, Level = VkCommandBufferLevel.Primary });
+                cb = vk.Device.AllocateCommandBuffer(s.Pool);
                 s.Buffers.Add(cb);
             }
             s.NextBuffer++;
             var begin = new VkCommandBufferBeginInfo { Flags = VkCommandBufferUsageFlags.OneTimeSubmitBit };
-            VkCheck.Ok(vk.Device.PInvoke.vkBeginCommandBuffer.Invoke(cb.Handle, &begin), "vkBeginCommandBuffer");
+            VkCheck.Ok(vk.Device.Fn.vkBeginCommandBuffer(cb.Handle, &begin), "vkBeginCommandBuffer");
             return cb;
         }
 
@@ -228,7 +227,7 @@ namespace OniMoono.Desktop.Vulkan
             if (endFrame && timestamps && s.TimestampsWritten)
             {
                 Profile?.Mark(Main, s.Index, "after the last pass");
-                vk.Device.PInvoke.vkCmdWriteTimestamp2.Invoke(Main.Handle, VkPipelineStageFlags2.BottomOfPipeBit, s.Timestamps, 1);
+                vk.Device.Fn.vkCmdWriteTimestamp2(Main.Handle, VkPipelineStageFlags2.BottomOfPipeBit, s.Timestamps, 1);
             }
             // Closed before they are ended: a vkEndCommandBuffer that fails leaves its buffer
             // invalid (only a reset or free may follow), so the next command must begin another
@@ -254,12 +253,12 @@ namespace OniMoono.Desktop.Vulkan
             Recycle(Current);
         }
 
-        /// Textures whose kept texels (VkTexture.UploadedTexels) name copies recorded in the
+        /// Textures whose kept rows (VkTexture.UploadedRows) name copies recorded in the
         /// open batch.
         internal readonly KeptUploads Kept = new();
 
         /// `vt` kept the texels of copies recorded in the open batch (VkDevice.UploadChanged).
-        public void KeptTexels(VkTexture vt) => Kept.Add(vt);
+        public void KeptRows(VkTexture vt) => Kept.Add(vt);
 
         void SubmitBatch(Slot s, bool endFrame, bool endUploads, bool endMain)
         {
@@ -283,16 +282,17 @@ namespace OniMoono.Desktop.Vulkan
             {
                 fixed (VkCommandBufferSubmitInfo* b = buffers)
                 {
-                    var submit = new VkSubmitInfo2 { CommandBufferInfoCount = n, CommandBufferInfos = b };
+                    var submit = new VkSubmitInfo2 { CommandBufferInfoCount = (uint)n, CommandBufferInfos = b };
+                    OniMoono.Engine.Breadcrumbs.Device(DeviceCrumbs.VulkanSubmit);
                     vk.Queue.Submit2(new Span<VkSubmitInfo2>(&submit, 1), endFrame ? s.Fence : default);
                 }
                 Submits++;
             }
         }
 
-        VkCommandBuffer End(CommandBuffer cb)
+        VkCommandBuffer End(VulkanCommands cb)
         {
-            VkCheck.Ok(vk.Device.PInvoke.vkEndCommandBuffer.Invoke(cb.Handle), "vkEndCommandBuffer");
+            VkCheck.Ok(vk.Device.Fn.vkEndCommandBuffer(cb.Handle), "vkEndCommandBuffer");
             return cb.Handle;
         }
 
@@ -302,8 +302,9 @@ namespace OniMoono.Desktop.Vulkan
             if (s.Pending)
             {
                 var fence = s.Fence;
+                OniMoono.Engine.Breadcrumbs.Device(DeviceCrumbs.VulkanWaitFences);
                 VkCheck.Ok(VkFenceWait.Wait(vk, fence, "frames: a frame slot's fence", current), "vkWaitForFences");
-                vk.Device.PInvoke.vkResetFences.Invoke(vk.Device.Handle, 1, &fence);
+                vk.Device.Fn.vkResetFences(vk.Device.Handle, 1, &fence);
                 s.Pending = false;
                 if (s.TimestampsWritten)
                 {
@@ -314,7 +315,7 @@ namespace OniMoono.Desktop.Vulkan
             s.TimestampsWritten = false;
             Release(s.Retired);
             Release(s.RetiredStorage);
-            vk.Device.PInvoke.vkResetCommandPool.Invoke(vk.Device.Handle, s.Pool, 0);
+            vk.Device.Fn.vkResetCommandPool(vk.Device.Handle, s.Pool, 0);
             s.NextBuffer = 0;
             RecycleChunks(s.Chunks);
             s.ChunkIndex = 0;
@@ -323,16 +324,18 @@ namespace OniMoono.Desktop.Vulkan
             Staged = 0;
             foreach (var c in s.Uniforms) c.Used = 0;
             s.UniformIndex = 0;
-            foreach (var pool in s.DescriptorPools) vk.Device.PInvoke.vkResetDescriptorPool.Invoke(vk.Device.Handle, pool, 0);
+            foreach (var pool in s.DescriptorPools) vk.Device.Fn.vkResetDescriptorPool(vk.Device.Handle, pool, 0);
             s.DescriptorPoolIndex = 0;
         }
 
         void CollectTimestamps(Slot s)
         {
             ulong* values = stackalloc ulong[2];
-            var r = vk.Device.PInvoke.vkGetQueryPoolResults.Invoke(vk.Device.Handle, s.Timestamps, 0, 2, 16, values, (Brutal.ByteSize64)8, VkQueryResultFlags._64Bit);
+            var r = vk.Device.Fn.vkGetQueryPoolResults(vk.Device.Handle, s.Timestamps, 0, 2, 16, values, (ulong)8, VkQueryResultFlags.Result64Bit);
             if (r != VkResult.Success) return;
-            GpuMilliseconds += (values[1] - values[0]) * timestampPeriodNs / 1e6;
+            double ms = (values[1] - values[0]) * timestampPeriodNs / 1e6;
+            GpuMilliseconds += ms;
+            Gl.PresentWaits.LastGpuMilliseconds = ms;
             GpuFrames++;
         }
 
@@ -415,7 +418,7 @@ namespace OniMoono.Desktop.Vulkan
             var s = Current;
             Release(s.Retired);
             Release(s.RetiredStorage);
-            vk.Device.PInvoke.vkResetCommandPool.Invoke(vk.Device.Handle, s.Pool, 0);
+            vk.Device.Fn.vkResetCommandPool(vk.Device.Handle, s.Pool, 0);
             s.NextBuffer = 0;
             foreach (var c in s.Chunks) c.Used = 0;
             s.ChunkIndex = 0;
@@ -424,7 +427,7 @@ namespace OniMoono.Desktop.Vulkan
             Staged = 0;
             foreach (var c in s.Uniforms) c.Used = 0;
             s.UniformIndex = 0;
-            foreach (var pool in s.DescriptorPools) vk.Device.PInvoke.vkResetDescriptorPool.Invoke(vk.Device.Handle, pool, 0);
+            foreach (var pool in s.DescriptorPools) vk.Device.Fn.vkResetDescriptorPool(vk.Device.Handle, pool, 0);
             s.DescriptorPoolIndex = 0;
         }
 
@@ -538,7 +541,7 @@ namespace OniMoono.Desktop.Vulkan
                 new VkDescriptorPoolSize { Type = VkDescriptorType.StorageBuffer, DescriptorCount = 256 },
             ];
             fixed (VkDescriptorPoolSize* p = sizes)
-                return vk.Device.CreateDescriptorPool(new VkDescriptorPoolCreateInfo { MaxSets = 2048, PoolSizeCount = sizes.Length, PoolSizes = p }, null);
+                return vk.Device.CreateDescriptorPool(new VkDescriptorPoolCreateInfo { MaxSets = 2048, PoolSizeCount = (uint)sizes.Length, PoolSizes = p });
         }
 
         /// Spares of the frames' descriptor pools taken since, made again while video memory has
@@ -566,7 +569,7 @@ namespace OniMoono.Desktop.Vulkan
                 var pool = s.DescriptorPools[s.DescriptorPoolIndex];
                 VkDescriptorSet set = default;
                 var info = new VkDescriptorSetAllocateInfo { DescriptorPool = pool, DescriptorSetCount = 1, SetLayouts = &layout };
-                var r = vk.Device.PInvoke.vkAllocateDescriptorSets.Invoke(vk.Device.Handle, &info, &set);
+                var r = vk.Device.Fn.vkAllocateDescriptorSets(vk.Device.Handle, &info, &set);
                 if (r == VkResult.Success) return set;
                 if (r != VkResult.ErrorOutOfPoolMemory && r != VkResult.ErrorFragmentedPool) VkCheck.Ok(r, "vkAllocateDescriptorSets");
                 s.DescriptorPoolIndex++;
@@ -589,21 +592,21 @@ namespace OniMoono.Desktop.Vulkan
                 foreach (var c in s.Chunks) c.Buffer.Destroy(vk);
                 foreach (var c in s.Staging) c.Buffer.Destroy(vk);
                 foreach (var c in s.Uniforms) c.Buffer.Destroy(vk);
-                foreach (var pool in s.DescriptorPools) vk.Device.DestroyDescriptorPool(pool, null);
-                if (!s.Timestamps.IsNull()) vk.Device.DestroyQueryPool(s.Timestamps, null);
-                vk.Device.DestroyFence(s.Fence, null);
-                vk.Device.DestroyCommandPool(s.Pool, null);
+                foreach (var pool in s.DescriptorPools) vk.Device.DestroyDescriptorPool(pool);
+                if (!s.Timestamps.IsNull) vk.Device.DestroyQueryPool(s.Timestamps);
+                vk.Device.DestroyFence(s.Fence);
+                vk.Device.DestroyCommandPool(s.Pool);
             }
             if (descriptorPools != null)
-                foreach (var pool in descriptorPools.Drain()) vk.Device.DestroyDescriptorPool(pool, null);
+                foreach (var pool in descriptorPools.Drain()) vk.Device.DestroyDescriptorPool(pool);
             Profile?.Dispose();
         }
     }
 
-    /// The textures whose kept texels (VkTexture.UploadedTexels, which partial uploads compare
+    /// The textures whose kept rows (VkTexture.UploadedRows, which partial uploads compare
     /// with) name copies recorded in the batch being recorded. A batch whose submission fails
     /// (vkEndCommandBuffer or vkQueueSubmit2 out of memory) never runs those copies: the
-    /// textures forget their texels, so their next upload is whole rather than only the rows
+    /// textures forget their rows, so their next upload is whole rather than only the rows
     /// that differ from texels the image never received (#122).
     internal sealed class KeptUploads
     {
@@ -619,7 +622,7 @@ namespace OniMoono.Desktop.Vulkan
         /// The batch was dropped.
         public void Lost()
         {
-            foreach (var vt in textures) vt.UploadedTexels = null;
+            foreach (var vt in textures) vt.UploadedRows = null;
             textures.Clear();
         }
     }

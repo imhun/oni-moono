@@ -3,6 +3,7 @@ using System.Linq;
 using OniMoono.Desktop;
 using OniMoono.Desktop.Vulkan;
 using Xunit;
+using static OniMoono.Desktop.Vulkan.Vk;
 
 namespace OniMoono.Tests
 {
@@ -40,16 +41,39 @@ namespace OniMoono.Tests
             Assert.Empty(VkFault.Parse(null));
         }
 
-        /// A driver that answers the GPU list's second call with fewer GPUs leaves null handles
-        /// after those written; they are not used, as the loader aborts on one
-        /// (oni-moono-crashes#8).
+        /// Only the GPU handles the loader wrapped are used: those it reported on a successful
+        /// fill call. A layer's own handles past the count, or any after a failed call, would make
+        /// the loader abort on the first call given one (oni-moono-crashes#8, #31, #43).
         [Fact]
-        public void UnwrittenGpuHandlesAreLeftOut()
+        public void OnlyGpuHandlesTheLoaderWrappedAreUsed()
         {
-            nint[] listed = [0x1000, 0x2000, 0, 0];
-            Assert.Equal([0x1000, 0x2000], VkContext.Written(listed, h => h));
-            Assert.Empty(VkContext.Written(new nint[3], h => h));
-            Assert.Equal([0x1000], VkContext.Written(new nint[] { 0x1000 }, h => h));
+            nint[] listed = [0x1000, 0x2000, 0x3000, 0];
+            Assert.Equal([0x1000, 0x2000, 0x3000], VkContext.LoaderWrapped(VkResult.Success, 3, listed));
+            Assert.Equal([0x1000], VkContext.LoaderWrapped(VkResult.Success, 1, listed));
+            Assert.Equal([0x1000, 0x2000], VkContext.LoaderWrapped(VkResult.Incomplete, 2, listed));
+            Assert.Equal([0x1000, 0x2000, 0x3000], VkContext.LoaderWrapped(VkResult.Success, 9, listed));
+            Assert.Empty(VkContext.LoaderWrapped(VkResult.ErrorInitializationFailed, 3, listed));
+            Assert.Empty(VkContext.LoaderWrapped(VkResult.ErrorDeviceLost, 3, listed));
+            Assert.Empty(VkContext.LoaderWrapped(VkResult.Success, 0, listed));
+            Assert.Empty(VkContext.LoaderWrapped(VkResult.Success, 3, new nint[3]));
+        }
+
+        /// A GPU the loader wrapped around a null (a layer reported it without writing it) is
+        /// left out: the loader would abort on the first call given it (oni-moono-crashes#48).
+        /// Wrappers without the loader's mark are kept, as before.
+        [Fact]
+        public unsafe void GpusTheLoaderWrappedAroundNothingAreLeftOut()
+        {
+            var wrappers = new ulong[3 * 4];
+            fixed (ulong* w = wrappers)
+            {
+                w[0 * 4 + 2] = VkContext.LoaderTrampolineMagic; w[0 * 4 + 3] = 0x5000;
+                w[1 * 4 + 2] = VkContext.LoaderTrampolineMagic; w[1 * 4 + 3] = 0;
+                w[2 * 4 + 2] = 0x1234; w[2 * 4 + 3] = 0;
+                Assert.False(VkContext.LoaderWrappedNothing((nint)(w + 0 * 4)));
+                Assert.True(VkContext.LoaderWrappedNothing((nint)(w + 1 * 4)));
+                Assert.False(VkContext.LoaderWrappedNothing((nint)(w + 2 * 4)));
+            }
         }
 
         /// heap-limit:MB caps the device-local heaps alone, as a small iGPU's would be (#114).

@@ -1,4 +1,4 @@
-<!-- translated from README.md blob 24ce310bb5dfc69225d5ff64de1d9d3f57457319 -->
+<!-- translated from README.md blob 0bb4067279f151444138bba524f735fd82d23e79 -->
 # Moono
 
 [English](README.md) | 简体中文 | [한국어](README.ko.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Español](README.es.md) | [Tiếng Việt](README.vi.md)
@@ -7,9 +7,11 @@
 
 <p align="center"><img src="docs/images/moo-comet.webp" alt="一只释气海牛像彗星一样坠落" height="240"></p>
 
-我做这个主要是为了好玩，想看看《缺氧》在现代 .NET 运行时（CoreCLR）上的性能究竟能走多远。这个念头我已经有一阵子了，但现有的 C# 渲染器没有一个能让我怦然心动。[BRUTAL](https://github.com/ahwootech/BRUTAL) 开源后，这正好成了尝试一个性感新玩具的好借口。
+我做这个主要是为了好玩，想看看《缺氧》在现代 .NET 运行时（CoreCLR）上的性能究竟能走多远。
 
 Moono 运行 Klei 原版的 DLL，并在加载时针对 Mono 与 .NET 的[差异](docs/ARCHITECTURE.md)打补丁。这些 DLL 需要从 Unity 获得的一切，都在这里重新实现了。
+
+除了性能之外，Moono 还增加了原版没有的平台功能：可选的安全沙盒（限制模组能访问的文件、程序和网站）、专属启动器，以及集成的模组管理器。
 
 ## 安装
 
@@ -181,9 +183,42 @@ https://github.com/user-attachments/assets/f73ebf1a-8440-4579-ab2a-0b2eaa2a6853
 
 Moono 还会加速游戏自身的一些代码。大多数调整项不改变玩法，默认开启；有五项会改变玩法，默认关闭。可在主菜单的 **Moono Tweaks** 中切换。完整列表：[docs/TWEAKS.md](docs/TWEAKS.md)。
 
-![主菜单，模组下方有 Moono Tweaks 按钮](docs/images/zh-CN/main-menu.png)
+![主菜单，模组下方有 Moono Tweaks 按钮](docs/images/zh-CN/main-menu.webp)
 
-<p align="center"><img src="docs/images/zh-CN/moono-tweaks.png" alt="Moono Tweaks 界面，一列带复选框的调整项"></p>
+<p align="center"><img src="docs/images/zh-CN/moono-tweaks.webp" alt="Moono Tweaks 界面，一列带复选框的调整项"></p>
+
+## 启动器
+
+Moono 有一个可选的启动器，它是在游戏之前打开的窗口。你可以在里面：
+
+- 开始游戏、继续上一个殖民地或加载其他存档
+- 开关模组、更改模组设置，并查看哪些模组有更新
+- 选择模组何时更新：照常在游戏内、在游戏启动前，或手动更新
+- 从创意工坊或 GitHub 添加模组，并将模组回退到启动器保留的旧版本
+- 查看 [onimaxxing](https://onimaxxing.com) 对创意工坊模组的安全分析
+- 更改图形设置和调整项
+
+启动器默认关闭。要开启它，请在主菜单打开 **Moono Tweaks**，在“系统”下开启 **使用 Moono 启动器**。详见 [docs/LAUNCHER.md](docs/LAUNCHER.md)。
+
+![启动器的 Play 页面：上一个殖民地和 Play、Continue、Load 按钮，两个模组更新和一个被拒绝的网站](docs/images/launcher-play.webp)
+
+![启动器的 Mods 页面：模组及其更新的列表，以及所选模组的详情和安全分析](docs/images/launcher-mods.webp)
+
+![启动器的 Simulation 页面：带开关的调整项，以及各自的作用和效果](docs/images/launcher-tweaks.webp)
+
+## 安全沙盒
+
+《缺氧》的模组本质上是不安全的，因为游戏能在你的电脑上做什么，模组就能做什么。这意味着恶意模组可以从远程服务器下载并执行代码，干出各种坏事，比如窃取登录令牌来冒充你，或加密你的个人文件（勒索软件）。存在安全漏洞的模组也可能让你的系统暴露给网上的陌生人。
+
+可选的安全沙盒会阻止游戏启动其他程序，阻止它访问游戏文件夹之外的文件，并限制它访问互联网。沙盒的级别决定游戏能访问哪些网站：
+
+- **Relaxed**：任何网站
+- **Standard**：游戏的网站、模组常用的网站，以及你允许的网站
+- **Strict**：游戏的网站，以及你允许的网站
+
+启动器的 Sandbox 页面会按模组列出最近一周被拒绝的内容，并提供允许按钮。
+
+![启动器的 Sandbox 页面：四个级别、最近被拒绝的内容，以及允许的 URL 和文件夹](docs/images/launcher-sandbox.webp)
 
 ## 存档兼容性
 
@@ -199,7 +234,7 @@ Moono 还会加速游戏自身的一些代码。大多数调整项不改变玩�
 
 也许可以。在 AI 智能体时代，最初的原型大约只花了 5 天，所以这并不是它曾经看起来的那种不可逾越的任务。
 
-不过，大部分收益来自 CoreCLR 本身，而 Unity 7 转向 CoreCLR 后，这些收益终究也会来到原版游戏（它已经在 Soon™ 状态里待了好几年了）。
+不过，部分收益来自 CoreCLR 本身，而 Unity 7 转向 CoreCLR 后，这些收益终究也会来到原版游戏（它已经在 Soon™ 状态里待了好几年了）。
 
 此外，这个项目只重建了游戏运行所需的部分。Klei 的开发流程需要从 Unity 获得的一切都会丢失：
 - 编辑器
@@ -208,9 +243,7 @@ Moono 还会加速游戏自身的一些代码。大多数调整项不改变玩�
 - 性能分析和调试工具
 - 长期积累下来的、关于 Unity 行为方式的通用知识
 
-所以，只有当 Unity 7 的 CoreCLR 运行时达不到接近的数字时，我才会认真考虑这样的方案。
-
-可选的调整项则是另一回事。它们是很可能同样适用于原版游戏的潜在优化。不过我没在原版上测过，而且它们在 Mono 上的收益可能不同。引擎层面的收益大概没法移植到原版游戏，因为那需要从源码构建 Unity。
+可选的调整项则是另一回事。它们是很可能同样适用于原版游戏的潜在优化。不过我没在原版上测过，而且它们在 Mono 上的收益可能不同。引擎层面的收益无法移植到 Unity 播放器，需要进行规模与 Moono 相当的大量重新实现。
 
 ## 参与贡献
 
@@ -236,7 +269,7 @@ Moono 还会加速游戏自身的一些代码。大多数调整项不改变玩�
 
 保留所有权利。
 
-基于 [BRUTAL](https://github.com/ahwootech/BRUTAL) 构建，Copyright (c) 2024 Ahwoo Limited。《缺氧》© Klei Entertainment。Moono 是非官方项目，与 Klei Entertainment、Unity Technologies 或 Mono 项目均无关联，也未获得它们的认可。
+《缺氧》© Klei Entertainment。Moono 是非官方项目，与 Klei Entertainment、Unity Technologies 或 Mono 项目均无关联，也未获得它们的认可。
 
 Moono 的编写没有使用 Unity 的源代码：没有使用任何 Unity C# 参考源码、反编译的 Unity 程序集或反汇编的引擎二进制文件。Unity 的 UI 包（uGUI、TextMeshPro、Timeline）以净室方式重新实现：从外部测量它们的行为，写成 [docs/cleanroom](docs/cleanroom) 中的规范，再根据这些规范实现。来自开源项目（Mono、Mesa、SGI 的 GLU）的代码按其许可证使用；见 [NOTICE.txt](NOTICE.txt) 和 [docs/LICENSING.md](docs/LICENSING.md)。
 

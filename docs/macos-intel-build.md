@@ -29,22 +29,6 @@ Steam launch options:
 "/path/to/oni-moono/out/macos-intel/player/OniMoono" --launcher off -- %command%
 ```
 
-## 渲染缩放
-
-Intel Mac 默认以窗口原生 backing pixels 的 `75%` 渲染，再放大到原生尺寸显示。这样窗口、Metal drawable 和指针映射仍保持原生大小，主要降低游戏渲染目标的 GPU 开销。
-
-可以在以下位置调整：
-
-- Moono Tweaks 或 Moono Launcher 的 `Graphics` 区：`Render scale`
-- `settings.json`：`"renderScale": 0.75`
-- 命令行：`--render-scale 0.25..1.0`
-
-可选档位为 `100%`、`75%` 和 `50%`。Intel Mac 默认 `75%`，其他平台默认 `100%`。命令行优先级高于 `settings.json`，临时对比时可启动为：
-
-```text
-"/path/to/oni-moono/out/macos-intel/player/OniMoono" --launcher off --render-scale 1 -- %command%
-```
-
 ## 前置条件
 
 只需要预先准备：
@@ -66,9 +50,9 @@ xcode-select --install
 - Pixi `0.86.0`
 - `global.json` 指定的 .NET SDK
 - Rust 和固定工具链
-- CMake、Ninja、pkg-config
-- SDL3、FreeType、HarfBuzz、libpng、zlib
-- Python 3.13，仅用于 Pixi 构建环境和 Steam 替身生成
+- 固定的 CMake 4.5.2
+- GLFW、stb、FreeType、VMA、shaderc、SPIRV-Tools、SDL3、SDL3_ttf 源码与构建产物
+- Python 3.13，用于 Pixi 环境和 Steam 替身生成
 
 ## 命令
 
@@ -115,8 +99,9 @@ xcode-select --install
 `--clean` 只清理以下生成目录：
 
 - `out/macos-intel/player`
-- `cache/macos-intel/build`
-- `cache/macos-intel/native`
+- `out/native/libs/macos-x86_64`
+- `cache/macos-intel/native-libs`
+- `cache/macos-intel/accesskit`
 - `cache/macos-intel/stamps`
 
 以下下载和工具缓存会保留：
@@ -126,34 +111,21 @@ xcode-select --install
 - Rust 工具链
 - Cargo registry
 - NuGet
-- GLFW、SDL3_ttf、stb 等源码
+- 原生依赖源码和固定 CMake 压缩包
 
 ## 依赖策略
 
-脚本默认始终使用 Pixi 中的锁定构建环境，即使系统已经安装了 `cmake`、`ninja` 或 `pkg-config`。
+脚本仍通过 Pixi 安装和保留锁定的 Python 3.13 环境，用于生成 universal2 Steam 替身；`pixi.toml` 和 `pixi.lock` 继续固定宿主环境版本。
 
-这样做是为了保证不同机器上的构建结果一致。系统工具版本、头文件搜索路径和链接库版本都可能不同，直接混用会降低可复现性。
+最新版上游的原生库由 `scripts/build-native-libs-unix.sh` 和 `src/OniMoono.NativeLibs/sources.sh` 构建：脚本固定源码提交和校验和，下载固定版本的 CMake 4.5.2，并使用 Xcode 的 `clang` 编译 x86_64 版本。构建缓存写入项目目录，不依赖 Homebrew 或系统 CMake。
 
-当前固定依赖位于：
+固定依赖位于：
 
 - `scripts/macos-intel/pixi.toml`
 - `scripts/macos-intel/pixi.lock`
+- `src/OniMoono.NativeLibs/sources.sh`
 
-主要版本包括：
-
-| 依赖 | 版本 |
-| --- | --- |
-| CMake | 4.5.1 |
-| Ninja | 1.13.2 |
-| pkg-config | 0.29.2 |
-| Python | 3.13 |
-| FreeType | 2.15.0 |
-| HarfBuzz | 12.x |
-| libpng | 1.6.59 |
-| zlib | 1.3.2 |
-| SDL3 | 3.4.22 |
-
-脚本没有提供“使用系统构建工具”模式。这样避免为了节省少量空间而引入 Homebrew、系统路径或版本不一致问题。
+主要运行时库包括 GLFW、stb、FreeType、VMA、shaderc、SPIRV-Tools、SDL3 和 SDL3_ttf。它们全部从固定源码构建并检查架构。
 
 ## 游戏目录发现
 
@@ -192,9 +164,9 @@ ONI_STEAM_ROOT="/path/to/Steam:/another/Steam" \
 | .NET SDK | `cache/macos-intel/dotnet` |
 | Rust | `cache/macos-intel/rustup`、`cache/macos-intel/cargo` |
 | NuGet | `cache/macos-intel/nuget` |
-| 原生依赖源码 | `cache/macos-intel/src` |
-| 原生依赖构建目录 | `cache/macos-intel/build` |
-| 原生依赖产物 | `cache/macos-intel/native` |
+| 原生依赖源码与 CMake 下载 | `cache/macos-intel/native-sources` |
+| 原生依赖产物 | `cache/macos-intel/native-libs` |
+| AccessKit 产物 | `cache/macos-intel/accesskit` |
 | 增量标记 | `cache/macos-intel/stamps` |
 
 可通过环境变量覆盖：
@@ -209,6 +181,8 @@ ONI_STEAM_ROOT="/path/to/Steam:/another/Steam" \
 | `ONI_PIXI_VERSION` | Pixi 自动安装版本，默认 `0.86.0` |
 | `ONI_PIXI_INSTALL_URL` | Pixi 安装器地址，可替换为镜像 |
 | `ONI_STEAM_ROOT` | 额外 Steam 根目录，多个用 `:` 分隔 |
+| `ONI_NATIVE_LIBS_CACHE` | 原生库产物缓存；Intel 构建脚本覆盖为项目内缓存 |
+| `ONI_NATIVE_SOURCES` | 原生依赖源码缓存；Intel 构建脚本覆盖为项目内缓存 |
 
 ## Pixi 自动安装
 
@@ -238,26 +212,26 @@ ONI_STEAM_ROOT="/path/to/Steam:/another/Steam" \
 5. 查找或安装 Pixi。
 6. 按 `pixi.lock` 安装构建环境。
 7. 查找或安装 `global.json` 指定的 .NET SDK。
-8. 创建指向游戏 `Data` 目录的临时 `OniGameDir`。
-9. 构建 x86_64 GLFW。
-10. 构建 x86_64 SDL3_ttf。
-11. 构建 x86_64 stb。
-12. 构建或复用 x86_64 AccessKit。
-13. 发布 `src/OniMoono.Host` 为 `osx-x64` 自包含播放器。
-14. 构建原生 `OniMoono` 和 `OniMoono.app`。
-15. 生成 universal2 Steam 替身 `libmoono_steam_api.dylib`。
-16. 检查输出中的每个 Mach-O 是否包含 `x86_64`。
+8. 调用上游原生库构建器，生成全部 x86_64 运行库。
+9. 构建或复用 x86_64 AccessKit。
+10. 创建指向游戏 `Data` 目录的临时 `OniGameDir`。
+11. 发布 `src/OniMoono.Host` 为 `osx-x64` 自包含播放器，并把原生库复制到输出。
+12. 构建原生 `OniMoono` 和 `OniMoono.app`。
+13. 生成 universal2 Steam 替身 `libmoono_steam_api.dylib`。
+14. 检查输出中的每个 Mach-O 是否包含 `x86_64`。
 
 ### 固定的原生源码
 
-脚本固定以下上游提交，避免每次构建拉取到不同代码：
+脚本通过 `src/OniMoono.NativeLibs/sources.sh` 固定以下组件，避免每次构建拉取到不同代码：
 
 | 组件 | 来源 | 固定提交/版本 |
 | --- | --- | --- |
-| GLFW | RocketWerkz/glfw | `d02a9def75dc5e03411d7f7fc5e0fbad506d2938` |
-| SDL3_ttf | libsdl-org/SDL_ttf | `a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b`，3.2.2 |
-| stb | nothings/stb | `6b5799bae8a1fe3792691ef4b72ae26434c3e799`，stb_image 2.34 |
-| AccessKit | `src/OniMoono.NativeLibs/sources.sh` | 由项目自身固定 |
+| GLFW | RocketWerkz/glfw | `d02a9def75dc5e03411d7f7fc5e0fbad506d2938`，3.5.1 |
+| SDL3 / SDL3_ttf | libsdl-org | 3.4.12 / 3.2.2 |
+| stb | nothings/stb | `f58f558c120e9b32c217290b80bad1a0729fbb2c` |
+| FreeType / VMA / shaderc / SPIRV-Tools | `sources.sh` | 全部固定提交和 SHA-256 |
+| CMake | Kitware | 4.5.2 |
+| AccessKit / Rust | `sources.sh` | 0.24.0 / 1.94.0 |
 | Steamworks.NET | rlabrecque/Steamworks.NET | `53d17180582752d7d8c9a757742da3a52dfc33d4` |
 
 ## 增量构建
@@ -272,9 +246,7 @@ ONI_STEAM_ROOT="/path/to/Steam:/another/Steam" \
 
 以下阶段使用输入哈希标记：
 
-- GLFW
-- SDL3_ttf
-- stb
+- 上游原生库集合（GLFW、stb、FreeType、VMA、shaderc、SPIRV-Tools、SDL3、SDL3_ttf）
 - AccessKit
 - 原生启动器
 - `OniMoono.app`
@@ -283,15 +255,12 @@ ONI_STEAM_ROOT="/path/to/Steam:/another/Steam" \
 输入没有变化时，会直接复用缓存：
 
 ```text
-native: GLFW cached
-native: SDL3_ttf cached
-native: stb cached
 native: AccessKit cached
 native: host and app bundle cached
 steam: universal stand-in cached
 ```
 
-当前机器上的热构建实测约 12–13 秒，主要时间用于 `dotnet publish` 的增量检查。
+原生库缓存以 `sources.sh`、构建脚本和架构的哈希分目录保存；未变化时上游构建器直接复用已有产物。
 
 ## 输出内容
 
@@ -307,7 +276,9 @@ out/macos-intel/player/
 - `OniMoono.app`：用于 Game Mode 和 Launch Services 的应用包
 - `libaccesskit.dylib`：x86_64 屏幕阅读器支持
 - `libmoono_steam_api.dylib`：`x86_64 + arm64` universal Steam 替身
-- GLFW、SDL3、SDL3_ttf、FreeType、HarfBuzz、libpng、zlib 等运行库
+- `libglfw.dylib`、`libstb.dylib`、`libfreetype.dylib`
+- `libvma.dylib`、`libshaderc_shared.dylib`、`libSPIRV-Tools-shared.dylib`
+- `libSDL3.0.dylib`、`libSDL3_ttf.0.dylib`
 - 自包含 .NET 运行时和 Moono 托管程序集
 
 ## Steam 启动参数
@@ -328,7 +299,6 @@ Steam → Oxygen Not Included → 属性 → 启动选项
 
 - 性能测试更接近游戏直接呈现路径
 - 避免沙盒启动器的远端呈现路径影响帧率
-- 避免当前 Retina 逻辑点尺寸导致的低分辨率呈现问题
 
 如果需要启动器：
 
@@ -341,7 +311,7 @@ Steam → Oxygen Not Included → 属性 → 启动选项
 脚本结束前会自动检查所有 Mach-O：
 
 ```text
-verify: 33 Mach-O files include x86_64
+verify: 38 Mach-O files include x86_64
 ```
 
 也可以手动检查：
@@ -434,7 +404,7 @@ xcrun --find clang
 如果仍失败，可以只清理项目内对应缓存：
 
 ```bash
-rm -rf cache/macos-intel/build cache/macos-intel/native cache/macos-intel/stamps
+rm -rf cache/macos-intel/native-libs cache/macos-intel/accesskit cache/macos-intel/stamps
 ```
 
 不要删除仓库外的工具目录。
@@ -454,5 +424,4 @@ rm -rf cache/macos-intel/build cache/macos-intel/native cache/macos-intel/stamps
 - 仅支持 Intel Mac 的 `osx-x64` 构建。
 - 不支持在 Apple Silicon 上通过 Rosetta 构建。
 - 不自动写入 Steam 启动选项。
-- 不使用系统 `cmake`、`ninja`、`pkg-config`，始终使用 Pixi 锁定环境。
-- 沙盒启动器的远端呈现路径仍有 Retina 尺寸问题，当前建议使用 `--launcher off`。
+- 原生库由上游固定源码和固定 CMake 构建，不使用 Homebrew 或系统 CMake。

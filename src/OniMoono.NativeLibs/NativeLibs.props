@@ -1,0 +1,35 @@
+<Project>
+  <!-- The native libraries the player loads (GLFW, stb, FreeType, the Vulkan Memory Allocator,
+       shaderc and SPIRV-Tools; with MoonoSdl, set before the import, SDL 3 and SDL3_ttf), for a
+       program that runs the engine: imported by its project, not the engine's, because a library
+       project isn't told which system it is built for.
+       Linux and macOS: scripts/build-native-libs-unix.sh, one file each beside the program.
+       (macOS' are built on a Mac: a player published for it elsewhere, as check.sh does, has none.)
+       Windows: scripts/build-native-libs.sh puts them in the player's folder after the build
+       (build-windows.sh, release.sh and build.ps1 run it). -->
+  <PropertyGroup>
+    <MoonoNativeLibsPlatform Condition="'$(RuntimeIdentifier)' == 'linux-x64' Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Linux')))">linux</MoonoNativeLibsPlatform>
+    <MoonoNativeLibsPlatform Condition="$([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx')))">macos</MoonoNativeLibsPlatform>
+    <MoonoNativeLibsArch>arm64</MoonoNativeLibsArch>
+    <MoonoNativeLibsArch Condition="'$(RuntimeIdentifier)' == 'osx-x64' Or ('$(RuntimeIdentifier)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64')">x86_64</MoonoNativeLibsArch>
+    <MoonoNativeLibsFolder Condition="'$(MoonoNativeLibsPlatform)' == 'linux'">$(ArtifactsPath)/native/libs/linux-x64/</MoonoNativeLibsFolder>
+    <MoonoNativeLibsFolder Condition="'$(MoonoNativeLibsPlatform)' == 'macos'">$(ArtifactsPath)/native/libs/macos-$(MoonoNativeLibsArch)/</MoonoNativeLibsFolder>
+    <MoonoNativeLibsScript>$(MSBuildThisFileDirectory)../../scripts/build-native-libs-unix.sh</MoonoNativeLibsScript>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MoonoNativeLibsPlatform)' == 'linux'">
+    <MoonoNativeLib Include="libglfw.so;libstb.so;libfreetype.so;libvma.so;libshaderc_shared.so;libSPIRV-Tools-shared.so" />
+    <MoonoNativeLib Include="libSDL3.so.0;libSDL3_ttf.so.0" Condition="'$(MoonoSdl)' == 'true'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MoonoNativeLibsPlatform)' == 'macos'">
+    <MoonoNativeLib Include="libglfw.dylib;libstb.dylib;libfreetype.dylib;libvma.dylib;libshaderc_shared.dylib;libSPIRV-Tools-shared.dylib" />
+    <MoonoNativeLib Include="libSDL3.0.dylib;libSDL3_ttf.0.dylib" Condition="'$(MoonoSdl)' == 'true'" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="@(MoonoNativeLib->'$(MoonoNativeLibsFolder)%(Identity)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <!-- Every build asks the script, which builds them, copies them from its cache or, when these are
+       already the right ones, leaves them alone (they keep their times, so nothing is rebuilt). -->
+  <Target Name="MoonoNativeLibs" BeforeTargets="PrepareForBuild" Condition="'$(MoonoNativeLibsPlatform)' != ''">
+    <Exec Command="bash &quot;$(MoonoNativeLibsScript)&quot; $(MoonoNativeLibsPlatform) &quot;$(MoonoNativeLibsFolder)&quot;" EnvironmentVariables="ARCH=$(MoonoNativeLibsArch)" />
+  </Target>
+</Project>

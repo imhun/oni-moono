@@ -9,12 +9,14 @@ frame rate ([Performance](#performance)).
 <p align="center"><img src="docs/images/moo-comet.webp" alt="A Gassy Moo falling as a comet" height="240"></p>
 
 I did this mostly for fun, to see how far Oxygen Not Included's performance can go on a modern
-.NET runtime (CoreCLR). I've had the idea for a while, but none of the existing C# renderers
-sparked joy. When [BRUTAL](https://github.com/ahwootech/BRUTAL) went open source, it seemed like
-a good excuse to try a sexy new toy.
+.NET runtime (CoreCLR).
 
 Moono runs Klei's original DLLs, patched at load where Mono and .NET
 [differ](docs/ARCHITECTURE.md). Everything they need from Unity is reimplemented here.
+
+Beyond performance, Moono adds platform features that the original doesn't have: an optional
+security sandbox that limits which files, programs and websites mods can reach, a custom
+launcher, and an integrated mod manager.
 
 ## Setup
 
@@ -250,9 +252,51 @@ Moono also speeds up some of the game's code. Most tweaks don't change gameplay 
 default; five do, and are off. Toggle them in **Moono Tweaks** on the main menu. Full list:
 [docs/TWEAKS.md](docs/TWEAKS.md).
 
-![The main menu with the Moono Tweaks button under Mods](docs/images/main-menu.png)
+![The main menu with the Moono Tweaks button under Mods](docs/images/main-menu.webp)
 
-<p align="center"><img src="docs/images/moono-tweaks.png" alt="The Moono Tweaks screen, a list of tweaks with checkboxes"></p>
+<p align="center"><img src="docs/images/moono-tweaks.webp" alt="The Moono Tweaks screen, a list of tweaks with checkboxes"></p>
+
+## Launcher
+
+Moono has an optional launcher, a window that opens before the game. In it you can:
+
+- start the game, continue your last colony or load another save
+- turn mods on and off, change their settings and see which ones have updates
+- choose when mods update: in the game as usual, before it starts, or by hand
+- add mods from the Workshop or GitHub, and roll a mod back to an earlier version the launcher
+  kept
+- read [onimaxxing](https://onimaxxing.com)'s security analysis of a Workshop mod
+- change graphics settings and tweaks
+
+It's off by default. To turn it on, open **Moono Tweaks** on the main menu and switch on **Use
+the Moono launcher** under System. More in [docs/LAUNCHER.md](docs/LAUNCHER.md).
+
+![The launcher's Play page: the last colony with Play, Continue and Load, two mod updates and a refused website](docs/images/launcher-play.webp)
+
+![The launcher's Mods page: a list of mods with their updates, and the selected mod's details and security analysis](docs/images/launcher-mods.webp)
+
+![The launcher's Simulation page: tweaks with a switch each, what they do and what they gain](docs/images/launcher-tweaks.webp)
+
+## Security sandbox
+
+Mods in Oxygen Not Included are inherently unsafe, as they can do anything on your computer
+that the game can. This means a malicious mod can download and execute code from a remote host
+and do all sorts of naughty things, like exfiltrate login tokens to impersonate you or encrypt
+your personal files (ransomware). A mod with security flaws could also expose your system to
+strangers online.
+
+The optional security sandbox prevents the game from starting additional programs and accessing
+files outside the game's folders, and restricts its access to the internet. Its level sets
+which websites the game can reach:
+
+- **Relaxed**: any website
+- **Standard**: the game's sites, sites that mods commonly use, and the ones you allow
+- **Strict**: the game's sites and the ones you allow
+
+The launcher's Sandbox page lists what was refused in the last week, by mod, with a button to
+allow it.
+
+![The launcher's Sandbox page: the four levels, what was refused recently, and the allowed URLs and folders](docs/images/launcher-sandbox.webp)
 
 ## Save compatibility
 
@@ -273,7 +317,7 @@ Most mods should work, since the game's code and its Harmony load as shipped. Se
 Possibly. In the age of agents the initial prototype took about 5 days, so it isn't the
 insurmountable task it might once have looked like.
 
-However, most of the wins come from CoreCLR itself, which Unity 7's CoreCLR move should bring to
+However, some of the wins come from CoreCLR itself, which Unity 7's CoreCLR move should bring to
 the original game too, eventually (it's been in Soon™ territory for years).
 
 This also rebuilds only what the game needs to run. Everything that Klei's development workflow
@@ -284,13 +328,10 @@ needs from Unity would be lost:
 - profiling and debugging tools
 - the general, accumulated knowledge of how Unity behaves
 
-So I'd only seriously look at something like this if Unity 7's CoreCLR runtime can't get
-close to the same numbers.
-
 The optional tweaks are a different story. They are potential optimizations that probably also
 apply to the original game. I haven't measured them there, though, and their gains could differ
-on Mono. The engine-side wins are probably not possible to port to the original game, as it
-would require building Unity from source.
+on Mono. The engine-side wins aren't possible to port to the Unity player, and would require a
+significant reimplementation similar in scope to Moono.
 
 ## Contributing
 
@@ -320,7 +361,6 @@ of `~`. With Flatpak Steam, `~/.config/` becomes `~/.var/app/com.valvesoftware.S
 
 All rights reserved.
 
-Built on [BRUTAL](https://github.com/ahwootech/BRUTAL), Copyright (c) 2024 Ahwoo Limited.
 Oxygen Not Included is © Klei Entertainment. Moono is unofficial, and not affiliated with or
 endorsed by Klei Entertainment, Unity Technologies, or the Mono project.
 

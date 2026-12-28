@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -100,14 +99,14 @@ namespace OniMoono.Mods
         /// A SHA-256 of a mod's content, the same for its zip (a legacy item's upload, Steam's
         /// install) and for that zip unpacked (a folder): each file by its path inside ('/'
         /// between folders), in ordinal order, as the path, a zero, its length, a zero and its
-        /// bytes. Lower-case hex.
-        public static string ContentHash(string source)
+        /// bytes. Lower-case hex. `skip`: a folder's files (by those paths) left out.
+        public static string ContentHash(string source, Func<string, bool> skip = null)
         {
             using (var sha = SHA256.Create())
             {
                 if (System.IO.File.Exists(source))
                 {
-                    using (var zip = ZipFile.OpenRead(source))
+                    using (var zip = OniMoono.Host.Launcher.ModArchive.OpenZip(source))
                         foreach (var entry in zip.Entries.Where(e => !e.FullName.EndsWith("/", StringComparison.Ordinal) && !e.FullName.EndsWith("\\", StringComparison.Ordinal))
                                      .OrderBy(e => Normal(e.FullName), StringComparer.Ordinal))
                             using (var s = entry.Open())
@@ -118,6 +117,7 @@ namespace OniMoono.Mods
                     var root = Path.GetFullPath(source);
                     foreach (var (name, file) in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                                  .Select(f => (Normal(f.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), f))
+                                 .Where(x => skip == null || !skip(x.Item1))
                                  .OrderBy(x => x.Item1, StringComparer.Ordinal))
                         using (var s = System.IO.File.OpenRead(file))
                             Add(sha, name, s.Length, s);

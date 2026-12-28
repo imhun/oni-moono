@@ -1,4 +1,4 @@
-<!-- translated from README.md blob 24ce310bb5dfc69225d5ff64de1d9d3f57457319 -->
+<!-- translated from README.md blob 0bb4067279f151444138bba524f735fd82d23e79 -->
 # Moono
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | 日本語 | [Français](README.fr.md) | [Español](README.es.md) | [Tiếng Việt](README.vi.md)
@@ -7,9 +7,11 @@ Oxygen Not IncludedのUnityレイヤーを置き換える、非公式で、め�
 
 <p align="center"><img src="docs/images/moo-comet.webp" alt="彗星になって落ちてくるぷすぷす モー" height="240"></p>
 
-これは主に遊びで作りました。Oxygen Not Includedのパフォーマンスが、最新の.NETランタイム（CoreCLR）でどこまで伸びるのかを見てみたかったんです。前々から考えていたものの、既存のC#レンダラーはどれもときめきませんでした。[BRUTAL](https://github.com/ahwootech/BRUTAL)がオープンソースになったので、イケてる新しいオモチャを試すいい口実になりました。
+これは主に遊びで作りました。Oxygen Not Includedのパフォーマンスが、最新の.NETランタイム（CoreCLR）でどこまで伸びるのかを見てみたかったんです。
 
 MoonoはKleiのオリジナルのDLLをそのまま動かし、Monoと.NETの[違い](docs/ARCHITECTURE.md)がある部分はロード時にパッチを当てます。DLLがUnityに求めるものは、すべてここで作り直しています。
+
+パフォーマンスだけでなく、Moonoはオリジナルにはないプラットフォーム機能も備えています。MODがアクセスできるファイル、プログラム、ウェブサイトを制限するセキュリティサンドボックス（任意）、専用ランチャー、統合されたMODマネージャーです。
 
 ## セットアップ
 
@@ -181,9 +183,42 @@ https://github.com/user-attachments/assets/f73ebf1a-8440-4579-ab2a-0b2eaa2a6853
 
 Moonoはゲームコードの一部も高速化します。ほとんどの調整項目はゲームプレイを変えず、既定でオンです。ゲームプレイを変える5つはオフになっています。メインメニューの **Moono Tweaks** で切り替えられます。全リスト：[docs/TWEAKS.md](docs/TWEAKS.md)。
 
-![MODの下にMoono Tweaksボタンがあるメインメニュー](docs/images/main-menu.png)
+![MODの下にMoono Tweaksボタンがあるメインメニュー](docs/images/main-menu.webp)
 
-<p align="center"><img src="docs/images/moono-tweaks.png" alt="Moono Tweaks画面。チェックボックス付きの調整項目の一覧"></p>
+<p align="center"><img src="docs/images/moono-tweaks.webp" alt="Moono Tweaks画面。チェックボックス付きの調整項目の一覧"></p>
+
+## ランチャー
+
+Moonoには、ゲームの前に開くウィンドウ、ランチャーがあります（任意）。ランチャーでは次のことができます。
+
+- ゲームを始める、最後のコロニーの続きから遊ぶ、別のセーブを読み込む
+- MODのオン・オフを切り替え、設定を変え、更新のあるMODを確認する
+- MODをいつ更新するかを選ぶ（いつも通りゲーム内で、ゲームの開始前に、または手動で）
+- ワークショップやGitHubからMODを追加し、ランチャーが残しておいた以前のバージョンに戻す
+- ワークショップのMODについて、[onimaxxing](https://onimaxxing.com)のセキュリティ分析を読む
+- グラフィック設定と調整項目を変える
+
+既定ではオフです。オンにするには、メインメニューの **Moono Tweaks** を開き、「システム」の **Moono ランチャーを使う** をオンにします。詳しくは [docs/LAUNCHER.md](docs/LAUNCHER.md) をご覧ください。
+
+![ランチャーのPlayページ。最後のコロニーとPlay、Continue、Loadのボタン、2件のMOD更新、拒否されたウェブサイト1件](docs/images/launcher-play.webp)
+
+![ランチャーのModsページ。MODと更新の一覧、選んだMODの詳細とセキュリティ分析](docs/images/launcher-mods.webp)
+
+![ランチャーのSimulationページ。スイッチ付きの調整項目と、それぞれの内容と効果](docs/images/launcher-tweaks.webp)
+
+## セキュリティサンドボックス
+
+Oxygen Not IncludedのMODは、ゲームにできることならパソコン上で何でもできるため、本質的に安全ではありません。つまり、悪意のあるMODは、リモートのサーバーからコードをダウンロードして実行し、ログイントークンを盗んであなたになりすましたり、個人ファイルを暗号化したり（ランサムウェア）と、あらゆる悪さができます。セキュリティ上の欠陥があるMODも、あなたのシステムをネット上の見知らぬ人にさらすおそれがあります。
+
+セキュリティサンドボックス（任意）は、ゲームがほかのプログラムを起動したり、ゲームのフォルダーの外にあるファイルにアクセスしたりするのを防ぎ、インターネットへのアクセスを制限します。ゲームがアクセスできるウェブサイトはレベルで決まります。
+
+- **Relaxed**：すべてのウェブサイト
+- **Standard**：ゲームのサイト、MODがよく使うサイト、自分で許可したサイト
+- **Strict**：ゲームのサイトと、自分で許可したサイト
+
+ランチャーのSandboxページには、この1週間に拒否されたものがMODごとに表示され、ボタンで許可できます。
+
+![ランチャーのSandboxページ。4つのレベル、最近拒否されたもの、許可したURLとフォルダー](docs/images/launcher-sandbox.webp)
 
 ## セーブの互換性
 
@@ -199,7 +234,7 @@ Moonoはゲームコードの一部も高速化します。ほとんどの調整
 
 たぶん。エージェントの時代では最初のプロトタイプに5日ほどしかかからなかったので、かつてそう見えたような乗り越えられない難題ではありません。
 
-ただ、効果の大部分はCoreCLRそのものから来ていて、Unity 7のCoreCLR移行でいずれオリジナルのゲームにももたらされるはずです（もう何年も「Soon™」状態ですが）。
+ただ、効果の一部はCoreCLRそのものから来ていて、Unity 7のCoreCLR移行でいずれオリジナルのゲームにももたらされるはずです（もう何年も「Soon™」状態ですが）。
 
 それに、これはゲームを動かすのに必要なものしか作り直していません。Kleiの開発ワークフローがUnityに求めるものはすべて失われます：
 - エディター
@@ -208,9 +243,7 @@ Moonoはゲームコードの一部も高速化します。ほとんどの調整
 - プロファイリングとデバッグのツール
 - Unityの挙動について積み重ねられてきた一般的な知識
 
-なので、Unity 7のCoreCLRランタイムが同じくらいの数字に届かない場合にだけ、こういうものを本気で検討すると思います。
-
-オプションの調整項目は話が別です。これらはオリジナルのゲームにもおそらく当てはまる最適化候補です。ただ、向こうでは計測していないので、Monoでは効果が違うかもしれません。エンジン側の改善は、Unityをソースからビルドする必要があるので、オリジナルのゲームに移植するのはおそらく無理です。
+オプションの調整項目は話が別です。これらはオリジナルのゲームにもおそらく当てはまる最適化候補です。ただ、向こうでは計測していないので、Monoでは効果が違うかもしれません。エンジン側の改善はUnityプレイヤーには移植できず、Moonoと同じくらいの規模の大がかりな再実装が必要になります。
 
 ## コントリビュート
 
@@ -236,7 +269,7 @@ LinuxでSteamをSnapでインストールしている場合、どちらのフォ
 
 All rights reserved.
 
-[BRUTAL](https://github.com/ahwootech/BRUTAL)をベースにしています。Copyright (c) 2024 Ahwoo Limited. Oxygen Not Included is © Klei Entertainment. Moonoは非公式であり、Klei Entertainment、Unity Technologies、Monoプロジェクトとは提携しておらず、承認も受けていません。
+Oxygen Not Included is © Klei Entertainment. Moonoは非公式であり、Klei Entertainment、Unity Technologies、Monoプロジェクトとは提携しておらず、承認も受けていません。
 
 MoonoはUnityのソースコードを使わずに書かれています。UnityのC#リファレンスソース、逆コンパイルしたUnityのアセンブリ、逆アセンブルしたエンジンのバイナリは一切使っていません。UnityのUIパッケージ（uGUI、TextMeshPro、Timeline）はクリーンルームで再実装しています。挙動を外側から計測し、[docs/cleanroom](docs/cleanroom)に仕様としてまとめ、その仕様から実装しています。オープンソースプロジェクト（Mono、Mesa、SGIのGLU）のコードはそれぞれのライセンスに従って使用しています。[NOTICE.txt](NOTICE.txt)と[docs/LICENSING.md](docs/LICENSING.md)を参照してください。
 

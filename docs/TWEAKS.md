@@ -23,19 +23,22 @@ The player's options come first, in two sections:
     integrated graphics Direct3D 11 comes first.
   - For laptops with two GPUs, the graphics card the game draws with (default, discrete or
     integrated; default does what the original does).
-  - Render scale: native 100%, balanced 75% or performance 50%. Intel Macs default to the
-    balanced scale; other systems default to native.
   - On Windows, presenting through Direct3D as the original does (on by default).
   - On Windows, [Auto HDR](#auto-hdr) (as Windows' own switch by default).
+  - On Windows, a [dark title bar](#dark-title-bar) for the game in a window (on by default).
 - **System**:
   - Using the [Moono launcher](LAUNCHER.md) (off by default).
   - [Running in a sandbox](#the-sandbox), shown here and chosen in the launcher.
   - The Gassy Moo loading splash (on by default).
   - The [update check](#update-check) (on by default).
+  - [Mod Safe Mode](tweaks/mod-safe-mode.md), the game's own (on by default).
   - Frame stats in the log (off by default).
   - Hiding personal paths in the log (on by default).
   - On Windows, no flicker on G-Sync and FreeSync monitors when saving or loading (on by default).
   - [Garbage collection](#garbage-collection) (fast by default).
+  - On Windows and Linux, [pinning garbage collection threads](#pinned-garbage-collection-threads)
+    (auto by default).
+  - On Linux, [large memory pages](#large-memory-pages) (off by default).
 
 Then the tweaks' sections, under TWEAKS: those [below](#the-tweaks).
 
@@ -92,6 +95,22 @@ It only shows what it finds. It never turns a tweak on or off. The grades:
   postfix; see [Items lost below a world](tweaks/off-world-fallers.md)),
   `fast-overlay-removals` (the Decor overlay's handler for removed objects and its grid's
   `Remove`),
+  `fast-crowding-checks` (the critters' crowding count, `OvercrowdingMonitor.Occupancy.Analyze`;
+  the room updates, `OvercrowdingMonitor.UpdateRegion`, `RoomProber.UpdateRoom` and `ClearRoom`,
+  `AssignmentManager.RemoveFromAllGroups`; the single room per joining critter also for patches of
+  the room types' set-up or checks, or a mod's own room types, constraints or checks),
+  `fast-food-search` (the critters' food search, `SolidConsumerMonitor.FindFood`, for any patch
+  but a postfix; the scene partitioner's gather, remove and scan; `Diet.GetDietInfo`; also while
+  Fast Track, MoreTek or Multiplayer Mod is active),
+  `fast-closest-items` (the Bionic Duplicants' closest-item scan,
+  `ClosestPickupableSensor<T>.FindClosestPickupable`, and what it calls for an item:
+  `FetchManager.IsFetchablePickup_Exclude`, `Workable.GetNavigationCost` and `GetOffsets`,
+  `OffsetTracker.GetOffsets`, `Navigator.GetNavigationCost`),
+  `fast-arm-batches` (the auto-sweepers' batch updater, `SolidTransferArmBatchUpdater.Reset` and
+  `RunItem`),
+  `cull-anim-batches` (the animation batches' draws, `KAnimBatchManager.Render`, and what fills
+  an animation group's texture: `KBatchGroupData.WriteAnimData` and `WriteBuildData`,
+  `KAnimBatchGroup.InitBuildAndAnimTex` and `GetMaterial`),
   `direct-rail-bridges` (the conveyor bridge's update, the rails' `AddPickupable` and
   `RemovePickupable`, `Pickupable.OnStore` and what it calls for a rail item, the egg's and the
   world inventory's store handlers; see [Conveyor bridge moves](tweaks/direct-rail-bridges.md)),
@@ -109,6 +128,10 @@ It only shows what it finds. It never turns a tweak on or off. The grades:
   offsets), `fetch-by-cell` (the fetch groups' update and lists, what makes an item pickable and
   the fetch order; for path costs and probes only its skip of unreachable worlds),
   `fast-table-rows` (the tables' widget lookups and Consumables' scroller refresh),
+  `fast-errands-tab` (a building's Errands tab: `BuildingChoresPanel.RefreshDetails`,
+  `AddChoreEntry`, `GetChoreEntry` and `GetDupeEntry`, and what its walk calls:
+  `ChoreConsumer.GetLastPreconditionSnapshot`, `Chore.Precondition.Context.IsPotentialSuccess`,
+  `FetchAreaChore.StatesInstance.SameDestination`),
   `lazy-table-refresh` (the tables' update, sort and row refresh and the columns' dirty marks),
   `fix-table-scroll` (the tables' scroller placing and the layout groups' child placing),
   `fast-serialization` (for the report history only: the serializer's writers),
@@ -152,6 +175,8 @@ setup, a source checkout) makes one network request of its own:
 - **Caching.** The answer is kept for 6 hours in `oni-moono/update-check.json` beside the
   settings file, so most launches ask nothing. On the first launch after Moono updated, a kept
   answer that doesn't list the running release is fetched again, for the "Updated" badge's notes.
+  So is one older than the running release (a release published since it was kept, then
+  downloaded by hand): the versions list shows it.
 - **The badge.** When a newer release for your build is out, a Gassy Moo badge next to **Moono
   Tweaks** on the main menu says so. Hovering it lists what changed in each newer release.
   Clicking it opens the release page in your browser. On a
@@ -213,8 +238,8 @@ next start.
 
 - **Fast** (the default) is .NET's Server GC with DATAS (dynamic adaptation of the heap count,
   on by default for Server GC since .NET 9), concurrent. It collects on all cores, so pauses are
-  rare and short, but it keeps more memory. On CPUs with performance and efficiency cores its
-  threads may run on any core; elsewhere each stays on one, which measured a little faster.
+  rare and short, but it keeps more memory. Its threads stay on one processor each, or not:
+  see [Pinned garbage collection threads](#pinned-garbage-collection-threads).
 - **Low memory** is .NET's Workstation GC, concurrent: one heap and less RAM (about 0.8 GB less
   in play on a large colony, 0.3-0.4 GB at the load's peak), but it collects about ten times as
   often and a colony takes about 10 s longer to load. It is only worth choosing if your PC is
@@ -236,6 +261,51 @@ The runtime fixes its GC as it starts, before Moono's code runs:
 - A `DOTNET_gcServer` you set yourself wins over the option.
 - `Player.log` has a `gc:` line naming the GC in use (Server GC with DATAS, Workstation
   concurrent GC) and why, and a `gc config:` line with the runtime's GC settings.
+
+### Pinned garbage collection threads
+
+**Pin garbage collection threads** (Windows and Linux) chooses whether each of Fast garbage
+collection's threads stays on one processor. It applies from the next start, and only with Fast:
+the row is grayed out while Garbage collection is Low memory.
+
+- **Auto** (the default) pins them, except on CPUs with performance and efficiency cores.
+- **On** always pins them, which measured a little faster.
+- **Off** never pins them. A collection waits for all of its threads, so a pinned thread whose
+  processor another program keeps busy can freeze the game for seconds or minutes; unpinned,
+  Windows and Linux run it on another processor. Choose Off if the game freezes while something
+  else runs at full load.
+
+Moono's executable reads the choice (`--gc-pinning`, else `settings.json`'s `"gcPinning"`) and
+sets the runtime property `System.GC.NoAffinitize` before starting .NET, as for Garbage
+collection; macOS has no pinned threads. The `gc config:` line ends with the decision and the
+setting that made it, for example `GC threads pinned to processors (the gc-pinning option is auto
+(default): not a hybrid CPU, 8 cores in 1 efficiency class)`. A `DOTNET_GCNoAffinitize` you set
+yourself wins. Measurements are in
+[research/gc-modes.md](research/gc-modes.md#pinned-gc-threads-2026-12-06).
+
+## Large memory pages
+
+**Large memory pages** (Linux only, off by default, experimental) moves a colony's memory from
+4 KB pages to 2 MB pages after it loads. The processor then looks up fewer addresses, which can
+raise the frame rate on large colonies. It applies from the next start.
+
+- The move runs in the background, a little at a time, after every load: about half a
+  minute for a very large colony.
+- It needs Linux 6.1 or newer. On an older kernel Moono asks for large pages and leaves the rest
+  to the kernel, which takes much longer.
+- `Player.log` has a `large pages:` line saying how much memory moved and how long it took.
+
+Nothing about the game or its saves changes. Measurements are in
+[research/large-pages.md](research/large-pages.md).
+
+## Dark title bar
+
+**Dark title bar** (Windows only, on by default) gives the game window's title bar the dark slate
+of the game's own panels, whatever Windows' light or dark mode is. It is still Windows' title bar,
+with its buttons, menu and snap layouts; only its colors are set. Windows 10 has a dark gray bar
+instead. Off (`"darkTitleBar": false` in the settings file), the bar is Windows' own, as in the
+original. Under a contrast theme the bar is always Windows' own. It applies from the next start,
+which the Moono Tweaks screen's restart does.
 
 ## Auto HDR
 
@@ -303,7 +373,9 @@ the settings file says. `--sandbox LEVEL` still decides one start without the la
 
 ## When the game crashes
 
-When the game closes unexpectedly, a small window says so, with the error from the crash.
+When the game closes unexpectedly, a small window says so, with the error from the crash. It also
+opens when the game's graphics can't start, when the sandbox can't start for an unknown reason,
+and, on Linux and macOS, when Moono isn't allowed to write one of the game's files.
 
 - **Show details** lists what a report needs: Moono's version, the game's build, Windows or
   your Linux distribution, the GPU and its driver, memory, how long you played, how many mods
@@ -356,18 +428,22 @@ launch options:
 - `--game-tweak exact`: every tweak that leaves the game as the original plays it: all but the
   Changes gameplay and Bug fixes groups (so without `path-probe-repair`, `instant-reachability`,
   `fix-load-screen-clicks`, `fix-sound-piles`, `fix-table-scroll`,
-  `partitioner-slot-quarantine` and `fix-old-colony-memory`, which are on by default).
-- `--game-tweak all`: every tweak.
+  `partitioner-slot-quarantine`, `fix-old-colony-memory`, `fix-destroyed-item-memory` and
+  `fix-duplicant-atlases`, which are on by default).
+- `--game-tweak performance`: every tweak except those that cost speed, today only
+  `more-critter-turns`. Gameplay changes and bug fixes are included. `--game-tweak all`, its older
+  name, does the same.
 - `--game-tweak none`: no tweaks.
 - Tweaks by name: `--game-tweak exact --game-tweak brain-rate`. `--game-tweak -NAME` leaves
-  one out of `exact` or `all`.
+  one out of `exact` or `performance`. A tweak that costs speed needs its name:
+  `--game-tweak performance --game-tweak more-critter-turns`.
 - `--splash moo|none`: the loading splash.
 - `--frame-stats`: where each frame's time went, in the log every 60 frames, and every 600 frames
   the game's speed and update, the waits and the machine's state
   ([PERFORMANCE.md](PERFORMANCE.md#frame-stats-in-a-players-log)).
 - `--log-paths hidden|full`: Player.log with your user folder, Documents folder, Steam ID,
   Steam name and Klei ID replaced (`%USERPROFILE%` or `~`, `%DOCUMENTS%`, `<steam id>`,
-  `<name>`, `<klei id>`), or as logged.
+  `<name>`, `<klei id>`, `<epic id>`), or as logged.
 - `--gpu default|discrete|integrated`: the graphics card on a laptop with two
   ([ARCHITECTURE.md](ARCHITECTURE.md#2-process-and-assembly-structure), "The GPU option").
 - `--renderer auto|vulkan|opengl|d3d11`: the graphics API; auto is Vulkan, or OpenGL when
@@ -384,9 +460,6 @@ launch options:
   game quits with an error; choose another here or under Renderer in Moono Tweaks if it keeps
   happening. Unity's `-force-glcore`, `-force-opengl` and `-force-vulkan` choose too, and
   `-force-feature-level-11-0` makes Direct3D 11 use feature level 11_0.
-- `--render-scale 0.25..1.0`: the game's internal render resolution relative to the window's
-  native backing pixels. The window and pointer mapping stay at native size. Intel Macs default
-  to 0.75; other systems default to 1.0. The Moono Tweaks row offers 1, 0.75 and 0.5.
 - `--dxgi on|off`: Windows, frames shown through a Direct3D 11 swap chain or through the
   renderer's own presentation (Vulkan's swapchain, OpenGL's SwapBuffers) ([ARCHITECTURE.md](ARCHITECTURE.md#35-rendering), "Presentation on
   Windows").
@@ -399,6 +472,8 @@ launch options:
   G-Sync and FreeSync monitors keep their refresh rate instead of flickering
   ([ARCHITECTURE.md](ARCHITECTURE.md#35-rendering), "Repeats while no frame comes").
 - `--gc fast|low-memory`: the [garbage collection](#garbage-collection).
+- `--gc-pinning auto|on|off`: Windows and Linux, [pinning garbage collection threads](#pinned-garbage-collection-threads).
+- `--large-pages on|off`: Linux, [large memory pages](#large-memory-pages).
 - `--auto-hdr follow|on|off`: Windows, [Auto HDR](#auto-hdr) for OniMoono.exe.
 - `--sandbox off|relaxed|standard|strict`: Windows, macOS and Linux, [the sandbox](#the-sandbox)'s level for this start, whatever the policy file says.
 - `--sandbox-present-game`: in the sandbox the game presents its pictures itself instead of the launcher, for diagnosis; Steam's overlay is then not available ([SANDBOX.md](SANDBOX.md#how-the-game-is-shown)).
@@ -419,9 +494,9 @@ line) to choose in the game instead.
 At start-up the player logs every option it used and where it came from (default, settings file
 or command line).
 
-## With the launcher's Update before Play
+## With the launcher's Updates set to Before Play
 
-With the launcher on and its Update before Play ticked, the launcher updates the Workshop mods
+With the launcher on and its Updates set to Before Play, the launcher updates the Workshop mods
 before each start. [verified-mod-updates](tweaks/verified-mod-updates.md) then leaves out the
 game's forced downloads from Steam's install times. Those downloads would otherwise reinstall
 an up-to-date mod, and ask for a restart, at every start. It has no row here: it comes with
@@ -441,6 +516,7 @@ notes. The gains in the screen's tooltips are those below, and the rest are in
 - **[Moving loading screen](tweaks/loading-animation.md)** (`loading-animation`): The loading screen keeps moving while a colony loads. Also plays animated loading art from mods such as Loading Pip. Loading takes as long as before.
 - **[Sound crash guard](tweaks/fmod-steal-fix.md)** (`fmod-steal-fix`): Fixes a sound bug that can crash the game when many sounds play at once. Sound is unchanged.
 - **Worldgen as in the original** (`exact-worldgen`): A seed makes the same map as in the original game. Off: borders between biomes can come out slightly different on new maps. Existing saves aren't affected.
+- **[Keep mods on when the game crashes](tweaks/keep-mods-after-crash.md)** (`keep-mods-after-crash`): The game doesn't turn mods off by itself after a crash. The crash window still marks the mods to blame, and you can turn them off there. A mod that fails to load stays on too. *Off by default.*
 
 ### Saving (on by default)
 
@@ -464,6 +540,10 @@ All but `post-load-gc` together: autosave freeze ~12 s → ~5 s on a large colon
 - **Faster pipe and rail updates** (`fast-conduit-sorts`): Less work sorting pipe and rail buildings each second.
 - **Faster conveyor rebuilds** (`fast-conveyor-paths`): Building or removing conveyor rails doesn't stall the game. *Measured: no hitch on rail edits (was 0.05–0.5 s); a late-game Spaced Out colony with every DLC (cycle 17,000+), Linux under WSL2, 2026-10-25.*
 - **[Faster pipe network rebuilds](tweaks/fast-pipe-rebuilds.md)** (`fast-pipe-rebuilds`): Building or removing pipes doesn't stall the game. *Measured: each pipe network rebuild ~25 ms shorter on a colony with 27,000 pipes (~57 → ~32 ms); a late-game base-game colony with 27,000 pipes, Linux under WSL2, 2026-11-10.*
+- **Faster critter crowding checks** (`fast-crowding-checks`): Building or digging where many critters roam doesn't stall the game. When a tile or building changes an area, each critter in it counts the area's critters again and remakes the area's room, so a herd of thousands took a long pause. Each count now goes on from the last one and the rooms take less work, with the same result. *Measured: the hitch after a tile change beside 5,000 critters ~1 s → ~0.05 s; a late-game Spaced Out colony with 5,000 critters in one open area, Linux under WSL2, 2026-12-13.*
+- **Faster critter meal searches** (`fast-food-search`): Hungry critters look only at the items they can eat. In the original, each one goes through everything around it, other critters included. That adds up where thousands live close together.
+- **Faster Bionic supply searches** (`fast-closest-items`): Less work for Bionic Duplicants finding power banks and other supplies. *Measured: a Bionic Duplicant's power bank search ~1.1 → ~0.35 ms, ~0.36 ms a frame with 12 Bionic Duplicants; a late-game Spaced Out colony with 2,300 power banks, Windows, 2026-12-16.*
+- **Faster auto-sweeper updates** (`fast-arm-batches`): Auto-sweepers' checks spread evenly over the CPU's cores. *Measured: the auto-sweepers' update once a game second ~14 → ~9 ms; a very late colony with 324 auto-sweepers beside large piles, Windows, 2026-12-16.*
 - **Compact navigation links** (`compact-nav-links`): Pathfinding data uses much less memory.
 - **Faster state machine lookups** (`fast-smi-lookups`): Less work finding an object's state machines.
 - **Faster conveyor item moves** (`fast-save-roots`): Items moving between rails and buildings take less work.
@@ -478,10 +558,12 @@ All but `post-load-gc` together: autosave freeze ~12 s → ~5 s on a large colon
 
 - **[Update only the table rows in sight](tweaks/lazy-table-refresh.md)** (`lazy-table-refresh`): Tables such as Vitals and Priorities don't stutter with many Duplicants. Rows out of sight update as they scroll into view. Off while a mod changes how tables update. *On by default; left out of `exact`.*
 - **[Tables open sooner](tweaks/fast-table-rows.md)** (`fast-table-rows`): Consumables, Vitals and Priorities open much faster with many Duplicants.
+- **Smoother errands tab** (`fast-errands-tab`): A building's Errands tab doesn't slow the game when it has many errands. *Measured: a building's Errands tab with 150 errands ~28 → ~2 ms a frame; a mid-game Spaced Out colony with 50 Duplicants, Windows, 2026-12-17.*
 - **[Faster animation events](tweaks/fast-anim-events.md)** (`fast-anim-events`): Less work checking animations' sound and effect cues.
 - **Quicker animation loops** (`fast-anim-frames`): Less work finding each looping animation's current frame.
 - **Faster animation cleanup** (`fast-anim-cleanup`): Less work clearing removed animations.
 - **Parallel animation uploads** (`fast-anim-batches`): Animation data for the graphics card is prepared on several threads.
+- **Skip unseen animations** (`cull-anim-batches`): Animations out of view aren't drawn. *Measured: a frame ~10.3 → ~9.8 ms, with about 460 of 690 animation draws a frame skipped; a late-game Spaced Out colony with every DLC (cycle 17,000+), Windows, 2026-12-17.*
 - **Fewer animation uploads** (`fast-symbol-overrides`): Swapped animation parts are re-sent to the graphics card only when they change.
 - **Trimmed animation lists** (`trim-anim-lists`): Animation data uses about 65 MB less memory.
 - **Smoother decor overlay** (`fast-overlay-removals`): The Decor overlay doesn't stutter when items are stored or used up.
@@ -495,6 +577,7 @@ All but `post-load-gc` together: autosave freeze ~12 s → ~5 s on a large colon
 - **[Simulation not tied to FPS](tweaks/sim-step-pace.md)** (`sim-step-pace`): Above 60 fps, frames don't wait for the simulation. Digging, building and other changes show up about 0.3 s later, as below 60 fps in the original. Off while another mod changes this. *Measured: 112 → 220 fps at normal speed on a large modded colony; a large modded Spaced Out colony, Windows, 2026-11-12.*
 - **[Accurate timing at low FPS](tweaks/low-fps-timing.md)** (`low-fps-timing`): At low frame rates or high speeds, timers and automation keep pace with the simulation. Covers automation signals, heat damage and work that waits on an animation. Each part turns off if a mod changes it.
 - **Cap critter and Duplicant brain updates** (`brain-rate`): Above 30 fps, critters and Duplicants decide what to do no more often than at 30 fps. Critters may act at slightly different moments than in the original.
+- **[More responsive critters](tweaks/more-critter-turns.md)** (`more-critter-turns`): Every critter gets a chance to act at least once every 15 game seconds, even with thousands of them. Ranches may produce more than in the original. Uses more CPU the more critters there are, so the largest colonies may still wait longer.
 
 ### Bug fixes (off by default but where marked)
 
@@ -506,4 +589,7 @@ All but `post-load-gc` together: autosave freeze ~12 s → ~5 s on a large colon
 - **[Keep table columns where they were scrolled](tweaks/fix-table-scroll.md)** (`fix-table-scroll`): Scrolled table columns don't jump back to the start every second. *On by default.*
 - **[No mixed-up errands when debris drops](tweaks/partitioner-slot-quarantine.md)** (`partitioner-slot-quarantine`): Lots of falling debris doesn't make Duplicants mix up items and errands, or crash the game. *On by default.*
 - **[Release the last colony on load](tweaks/fix-old-colony-memory.md)** (`fix-old-colony-memory`): Loading a save no longer keeps the colony before it in memory. *On by default.*
+- **[Release what is gone](tweaks/fix-destroyed-item-memory.md)** (`fix-destroyed-item-memory`): Items that were used up and critters that died no longer stay in memory. *On by default.*
+- **[Duplicants without red boxes](tweaks/fix-duplicant-atlases.md)** (`fix-duplicant-atlases`): Duplicants wearing many outfit, hat or mod parts are drawn whole, not with red boxes. *On by default.*
+- **[Blame the mods that caused a crash](tweaks/fix-crash-blame.md)** (`fix-crash-blame`): After a crash, the game turns off only the mods that caused it. Mods that may have caused it are marked in orange and stay on. In the original, mods that had nothing to do with the crash were often turned off. *On by default.*
 <!-- tweaks:end -->

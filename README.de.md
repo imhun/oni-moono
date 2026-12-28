@@ -1,4 +1,4 @@
-<!-- translated from README.md blob 24ce310bb5dfc69225d5ff64de1d9d3f57457319 -->
+<!-- translated from README.md blob 0bb4067279f151444138bba524f735fd82d23e79 -->
 # Moono
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [한국어](README.ko.md) | [Русский](README.ru.md) | Deutsch | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Español](README.es.md) | [Tiếng Việt](README.vi.md)
@@ -10,12 +10,14 @@ Bildrate des Originals ([Leistung](#leistung)).
 <p align="center"><img src="docs/images/moo-comet.webp" alt="Eine Gasende Muh, die als Komet herabfällt" height="240"></p>
 
 Ich habe das hauptsächlich aus Spaß gemacht, um zu sehen, wie weit die Leistung von Oxygen Not Included
-auf einer modernen .NET-Runtime (CoreCLR) gehen kann. Die Idee hatte ich schon länger, aber keiner der
-vorhandenen C#-Renderer hat bei mir Freude entfacht. Als [BRUTAL](https://github.com/ahwootech/BRUTAL) Open Source wurde,
-war das eine gute Ausrede, ein neues, sexy Spielzeug auszuprobieren.
+auf einer modernen .NET-Runtime (CoreCLR) gehen kann.
 
 Moono führt Kleis originale DLLs aus und patcht sie beim Laden dort, wo sich Mono und .NET
 [unterscheiden](docs/ARCHITECTURE.md). Alles, was sie von Unity brauchen, ist hier neu implementiert.
+
+Über die Leistung hinaus bringt Moono Plattformfunktionen mit, die das Original nicht hat: eine
+optionale Sicherheits-Sandbox, die einschränkt, auf welche Dateien, Programme und Websites Mods
+zugreifen können, einen eigenen Launcher und eine integrierte Mod-Verwaltung.
 
 ## Einrichtung
 
@@ -251,9 +253,53 @@ Moono beschleunigt auch Teile des Spielcodes. Die meisten Optimierungen ändern 
 an; fünf ändern es und sind aus. Schalte sie in **Moono Tweaks** im Hauptmenü um. Vollständige Liste:
 [docs/TWEAKS.md](docs/TWEAKS.md).
 
-![Das Hauptmenü mit dem Knopf Moono Tweaks unter Mods](docs/images/main-menu.png)
+![Das Hauptmenü mit dem Knopf Moono Tweaks unter Mods](docs/images/main-menu.webp)
 
-<p align="center"><img src="docs/images/moono-tweaks.png" alt="Der Bildschirm Moono Tweaks, eine Liste von Optimierungen mit Kontrollkästchen"></p>
+<p align="center"><img src="docs/images/moono-tweaks.webp" alt="Der Bildschirm Moono Tweaks, eine Liste von Optimierungen mit Kontrollkästchen"></p>
+
+## Launcher
+
+Moono hat einen optionalen Launcher, ein Fenster, das sich vor dem Spiel öffnet. Darin kannst
+du:
+
+- das Spiel starten, deine letzte Kolonie fortsetzen oder einen anderen Spielstand laden
+- Mods ein- und ausschalten, ihre Einstellungen ändern und sehen, für welche es Updates gibt
+- festlegen, wann Mods aktualisiert werden: wie gewohnt im Spiel, vor dem Start oder von Hand
+- Mods aus dem Workshop oder von GitHub hinzufügen und einen Mod auf eine frühere Version
+  zurücksetzen, die der Launcher behalten hat
+- die Sicherheitsanalyse von [onimaxxing](https://onimaxxing.com) zu einem Workshop-Mod lesen
+- Grafikeinstellungen und Optimierungen ändern
+
+Er ist standardmäßig aus. Zum Einschalten öffne **Moono Tweaks** im Hauptmenü und aktiviere
+unter System **Moono-Launcher verwenden**. Mehr in [docs/LAUNCHER.md](docs/LAUNCHER.md).
+
+![Die Play-Seite des Launchers: die letzte Kolonie mit Play, Continue und Load, zwei Mod-Updates und eine abgelehnte Website](docs/images/launcher-play.webp)
+
+![Die Mods-Seite des Launchers: eine Liste von Mods mit ihren Updates, dazu Details und Sicherheitsanalyse des ausgewählten Mods](docs/images/launcher-mods.webp)
+
+![Die Simulation-Seite des Launchers: Optimierungen mit je einem Schalter, was sie tun und was sie bringen](docs/images/launcher-tweaks.webp)
+
+## Sicherheits-Sandbox
+
+Mods in Oxygen Not Included sind von Natur aus unsicher, denn sie können auf deinem Computer
+alles tun, was auch das Spiel kann. Ein bösartiger Mod kann also Code von einem fremden Server
+herunterladen und ausführen und allerlei Unfug anstellen, etwa Login-Tokens stehlen, um sich
+als du auszugeben, oder deine persönlichen Dateien verschlüsseln (Ransomware). Auch ein Mod mit
+Sicherheitslücken könnte dein System Fremden im Internet aussetzen.
+
+Die optionale Sicherheits-Sandbox hindert das Spiel daran, weitere Programme zu starten und auf
+Dateien außerhalb der Spielordner zuzugreifen, und schränkt seinen Zugang zum Internet ein.
+Ihre Stufe bestimmt, welche Websites das Spiel erreichen kann:
+
+- **Relaxed**: jede Website
+- **Standard**: die Websites des Spiels, von Mods häufig genutzte Websites und die, die du
+  erlaubst
+- **Strict**: die Websites des Spiels und die, die du erlaubst
+
+Die Sandbox-Seite des Launchers zeigt nach Mod, was in der letzten Woche abgelehnt wurde, mit
+einem Knopf zum Erlauben.
+
+![Die Sandbox-Seite des Launchers: die vier Stufen, was kürzlich abgelehnt wurde, und die erlaubten URLs und Ordner](docs/images/launcher-sandbox.webp)
 
 ## Kompatibilität der Spielstände
 
@@ -274,7 +320,7 @@ Die meisten Mods sollten funktionieren, da der Spielcode und sein Harmony so gel
 Möglicherweise. Im Zeitalter der Agents hat der erste Prototyp etwa 5 Tage gedauert, es ist also nicht die
 unüberwindbare Aufgabe, nach der es früher vielleicht aussah.
 
-Allerdings kommt der Großteil der Gewinne von CoreCLR selbst, und der Umstieg von Unity 7 auf CoreCLR sollte das
+Allerdings kommt ein Teil der Gewinne von CoreCLR selbst, und der Umstieg von Unity 7 auf CoreCLR sollte das
 irgendwann auch ins originale Spiel bringen (das ist seit Jahren im Soon™-Bereich).
 
 Außerdem baut das hier nur nach, was das Spiel zum Laufen braucht. Alles, was Kleis Entwicklungsablauf
@@ -285,13 +331,10 @@ von Unity braucht, ginge verloren:
 - Profiling- und Debugging-Werkzeuge
 - das allgemeine, angesammelte Wissen darüber, wie sich Unity verhält
 
-Ernsthaft würde ich mir so etwas also nur ansehen, wenn die CoreCLR-Runtime von Unity 7 nicht
-annähernd an dieselben Zahlen herankommt.
-
 Bei den optionalen Optimierungen sieht es anders aus. Das sind mögliche Optimierungen, die wahrscheinlich auch
 für das originale Spiel gelten. Gemessen habe ich sie dort allerdings nicht, und ihre Gewinne könnten auf
-Mono anders ausfallen. Die Gewinne auf Engine-Seite lassen sich wahrscheinlich nicht auf das originale Spiel übertragen, da
-man dafür Unity aus dem Quellcode bauen müsste.
+Mono anders ausfallen. Die Gewinne auf Engine-Seite lassen sich nicht auf den Unity-Player übertragen;
+dafür wäre eine umfangreiche Neuimplementierung nötig, vom Umfang her ähnlich wie Moono.
 
 ## Mitmachen
 
@@ -321,7 +364,6 @@ unter `~`. Mit Flatpak-Steam wird `~/.config/` zu `~/.var/app/com.valvesoftware.
 
 Alle Rechte vorbehalten.
 
-Aufgebaut auf [BRUTAL](https://github.com/ahwootech/BRUTAL), Copyright (c) 2024 Ahwoo Limited.
 Oxygen Not Included ist © Klei Entertainment. Moono ist inoffiziell und weder mit Klei Entertainment,
 Unity Technologies oder dem Mono-Projekt verbunden noch von ihnen unterstützt.
 

@@ -1,26 +1,13 @@
 <Project>
   <ItemGroup>
-    <PackageVersion Include="Ahwoo.BRUTAL.Core" Version="2026.10.4" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Numerics" Version="2026.10.2" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Logging" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Glfw" Version="2026.10.5" />
-    <PackageVersion Include="Ahwoo.BRUTAL.OpenGl" Version="2026.10.2" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Vulkan" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Vulkan.Abstractions" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Vulkan.Vma" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.ShaderC" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Stb" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.FreeType" Version="2026.10.2" />
-    <!-- Natives only, for the Linux crash window (src/OniMoono.NativeHost/crash_window_linux.c). -->
-    <PackageVersion Include="Ahwoo.BRUTAL.Sdl.Native" Version="2026.10.3" />
-    <PackageVersion Include="Ahwoo.BRUTAL.Sdl.Ttf.Native" Version="2026.10.3" />
     <!-- Out-of-band .NET packages restoring what Mono's class libraries provided (ARCHITECTURE §2.1). -->
-    <PackageVersion Include="System.Security.Permissions" Version="10.0.13" />
-    <PackageVersion Include="System.Runtime.Serialization.Formatters" Version="10.0.13" />
-    <PackageVersion Include="System.CodeDom" Version="10.0.13" />
-    <PackageVersion Include="System.Configuration.ConfigurationManager" Version="10.0.13" />
+    <PackageVersion Include="System.Security.Permissions" Version="10.0.16" />
+    <PackageVersion Include="System.Runtime.Serialization.Formatters" Version="10.0.16" />
+    <PackageVersion Include="System.CodeDom" Version="10.0.16" />
+    <PackageVersion Include="System.IO.Hashing" Version="10.0.16" />
+    <PackageVersion Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
     <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
-    <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.13" />
+    <PackageVersion Include="System.Reflection.MetadataLoadContext" Version="10.0.16" />
     <!-- Test tooling only: tools/AllocTrace reads allocation traces. -->
     <PackageVersion Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.16" />
     <!-- Build time only: OniMoono.GameTweaks compiles against publicized copies of the game's assemblies. -->

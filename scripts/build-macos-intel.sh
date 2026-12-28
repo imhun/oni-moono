@@ -192,8 +192,8 @@ if [ "$dry_run" -eq 1 ]; then
 fi
 
 if [ "$clean" -eq 1 ]; then
-    say "clean: $output and generated native build directories"
-    rm -rf "$output" "$cache/build" "$cache/native" "$cache/stamps"
+    say "clean: $output and generated native libraries"
+    rm -rf "$output" "$cache/native-libs" "$cache/accesskit" "$cache/stamps" "$root/out/native/libs/macos-x86_64"
     mkdir -p "$output"
 fi
 
@@ -248,19 +248,6 @@ write_stamp() {
     printf '%s\n' "$want" > "$cache/stamps/$name"
 }
 
-ensure_source() {
-    local name="$1" url="$2" commit="$3"
-    local dir="$cache/src/$name"
-    if [ ! -d "$dir/.git" ]; then
-        mkdir -p "$(dirname "$dir")"
-        git clone -q "$url" "$dir"
-    fi
-    if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
-        git -C "$dir" fetch -q origin "$commit"
-        git -C "$dir" switch -q --detach "$commit"
-    fi
-}
-
 ensure_dotnet() {
     local version installer dotnet_dir
     version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/global.json")
@@ -293,105 +280,11 @@ ensure_rustup() {
     export PATH="$CARGO_HOME/bin:$PATH"
 }
 
-native_stage="$cache/native"
-build_root="$cache/build"
-mkdir -p "$native_stage" "$build_root"
-
-build_glfw() {
-    local commit="d02a9def75dc5e03411d7f7fc5e0fbad506d2938"
-    local src="$cache/src/glfw" build="$build_root/glfw" install="$native_stage"
-    local want
-    want=$(digest glfw "$commit" "$(sha256 < "$pixi_lock")" x86_64 shared)
-    if stamp_matches glfw "$want" && [ -f "$install/lib/libglfw.3.5.dylib" ]; then
-        say "native: GLFW cached"
-        cp -L "$install/lib/libglfw.3.5.dylib" "$install/"
-        ln -sfn libglfw.3.5.dylib "$install/libglfw.3.dylib"
-        ln -sfn libglfw.3.5.dylib "$install/libglfw.dylib"
-        return
-    fi
-    say "native: building GLFW x86_64"
-    ensure_source glfw https://github.com/RocketWerkz/glfw.git "$commit"
-    rm -rf "$build"
-    cmake -S "$src" -B "$build" -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-        -DCMAKE_INSTALL_PREFIX="$install" \
-        -DBUILD_SHARED_LIBS=ON \
-        -DGLFW_BUILD_EXAMPLES=OFF \
-        -DGLFW_BUILD_TESTS=OFF \
-        -DGLFW_BUILD_DOCS=OFF
-    cmake --build "$build" --target install
-    cp -L "$install/lib/libglfw.3.5.dylib" "$install/"
-    ln -sfn libglfw.3.5.dylib "$install/libglfw.3.dylib"
-    ln -sfn libglfw.3.5.dylib "$install/libglfw.dylib"
-    write_stamp glfw "$want"
-}
-
-build_sdlttf() {
-    local commit="a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b"
-    local src="$cache/src/SDL_ttf" build="$build_root/SDL_ttf"
-    local want
-    want=$(digest sdlttf "$commit" "$(sha256 < "$pixi_lock")" x86_64 shared)
-    if stamp_matches sdlttf "$want" && [ -f "$native_stage/lib/libSDL3_ttf.0.dylib" ]; then
-        say "native: SDL3_ttf cached"
-        cp -L "$native_stage/lib/libSDL3_ttf.0.dylib" "$native_stage/"
-        return
-    fi
-    say "native: building SDL3_ttf x86_64"
-    ensure_source SDL_ttf https://github.com/libsdl-org/SDL_ttf.git "$commit"
-    rm -rf "$build"
-    cmake -S "$src" -B "$build" -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-        -DCMAKE_PREFIX_PATH="$pixi_env" \
-        -DCMAKE_INSTALL_PREFIX="$native_stage" \
-        -DSDLTTF_VENDORED=OFF \
-        -DSDLTTF_HARFBUZZ=ON \
-        -DSDLTTF_SAMPLES=OFF \
-        -DSDLTTF_INSTALL_CPACK=OFF
-    cmake --build "$build" --target install
-    cp -L "$native_stage/lib/libSDL3_ttf.0.dylib" "$native_stage/"
-    cp -L "$pixi_env/lib/libSDL3.0.dylib" "$native_stage/"
-    write_stamp sdlttf "$want"
-}
-
-build_stb() {
-    local commit="6b5799bae8a1fe3792691ef4b72ae26434c3e799"
-    local src="$cache/src/stb" want
-    mkdir -p "$src"
-    if [ ! -f "$src/stb_image.h" ] || [ "$(sha256 < "$src/stb_image.h")" != "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020" ]; then
-        curl -fsSL "https://raw.githubusercontent.com/nothings/stb/$commit/stb_image.h" -o "$src/stb_image.h"
-    fi
-    if [ ! -f "$src/stb_image_write.h" ] || [ "$(sha256 < "$src/stb_image_write.h")" != "5d89edc8bffd848f3e138b2a1dbec67aadbed591894bde16ade7c83dc233af9b" ]; then
-        curl -fsSL "https://raw.githubusercontent.com/nothings/stb/$commit/stb_image_write.h" -o "$src/stb_image_write.h"
-    fi
-    want=$(digest stb "$commit" "$(sha256 < "$src/stb_image.h")" "$(sha256 < "$src/stb_image_write.h")" "$(sha256 < "$root/scripts/macos-intel/stb.c")")
-    if stamp_matches stb "$want" && [ -f "$native_stage/libstb.dylib" ]; then
-        say "native: stb cached"
-        return
-    fi
-    say "native: building stb x86_64"
-    xcrun clang -dynamiclib -arch x86_64 -O2 -DNDEBUG -I"$src" \
-        "$root/scripts/macos-intel/stb.c" -o "$native_stage/libstb.dylib"
-    write_stamp stb "$want"
-}
-
-copy_runtime_libraries() {
-    local name
-    for name in \
-        libSDL3.0.dylib libfreetype.6.dylib libharfbuzz.0.dylib libpng16.16.dylib \
-        libglib-2.0.0.dylib libgraphite2.3.dylib libiconv.2.dylib libintl.8.dylib \
-        libpcre2-8.0.dylib libz.1.dylib; do
-        [ -f "$pixi_env/lib/$name" ] || die "Pixi environment is missing $name"
-        cp -L "$pixi_env/lib/$name" "$output/"
-    done
-    ln -sfn libfreetype.6.dylib "$output/libfreetype.dylib"
-    cp -L "$native_stage/libglfw.3.5.dylib" "$output/"
-    ln -sfn libglfw.3.5.dylib "$output/libglfw.3.dylib"
-    ln -sfn libglfw.3.5.dylib "$output/libglfw.dylib"
-    cp -L "$native_stage/libSDL3.0.dylib" "$output/"
-    cp -L "$native_stage/libSDL3_ttf.0.dylib" "$output/"
-    cp -L "$native_stage/libstb.dylib" "$output/"
+build_native_libraries() {
+    export ONI_NATIVE_LIBS_CACHE="$cache/native-libs"
+    export ONI_NATIVE_SOURCES="$cache/native-sources"
+    say "native: preparing x86_64 libraries"
+    ARCH=x86_64 "$root/scripts/build-native-libs-unix.sh" macos "$output"
 }
 
 build_accesskit() {
@@ -427,15 +320,13 @@ build_native_host() {
     local want
     want=$(digest native-host x86_64 \
         "$(find "$root/src/OniMoono.NativeHost" -maxdepth 1 -type f -exec shasum -a 256 {} + | sort | sha256)" \
-        "$(sha256 < "$output/libaccesskit.dylib")" \
-        "$(sha256 < "$native_stage/libSDL3.0.dylib")" \
-        "$(sha256 < "$native_stage/libSDL3_ttf.0.dylib")")
+        "$(shasum -a 256 "$output"/lib*.dylib | sort | sha256)")
     if stamp_matches native-host "$want" && [ -x "$output/OniMoono" ] && [ -d "$output/OniMoono.app" ]; then
         say "native: host and app bundle cached"
         return
     fi
     say "native: building host and app bundle"
-    ARCH=x86_64 MAC_SDL_DIR="$native_stage" MOONO_TEST_HOOKS=0 \
+    ARCH=x86_64 MOONO_TEST_HOOKS=0 \
         "$root/scripts/build-native-host-mac.sh" "$output/OniMoono"
     write_stamp native-host "$want"
 }
@@ -482,10 +373,7 @@ verify_architectures() {
 }
 
 ensure_dotnet
-build_glfw
-build_sdlttf
-build_stb
-copy_runtime_libraries
+build_native_libraries
 build_accesskit
 build_host
 build_native_host

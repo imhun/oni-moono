@@ -122,9 +122,9 @@ PY
 # runtime's statics, the server GC's join state among them, #174): "coreclr data N KB in K
 # sections", else what is missing. The sections' layout from the module's file (its path in the
 # dump's module list, through wslpath).
-dump_runtime_data() {
-    python3 -I - "$1" <<'PY'
-import struct, subprocess, sys
+dump_runtime_data() { # dump_runtime_data DUMP [CORECLR...]
+    python3 -I - "$@" <<'PY'
+import glob, struct, subprocess, sys
 d = open(sys.argv[1], 'rb').read()
 if d[:4] != b'MDMP': print('not a minidump'); sys.exit()
 u32 = lambda o: struct.unpack_from('<I', d, o)[0]
@@ -138,9 +138,18 @@ base = path = None
 for i in range(u32(streams[4])):
     m = streams[4] + 4 + 108 * i
     name = d[u32(m + 20) + 4:u32(m + 20) + 4 + u32(u32(m + 20))].decode('utf-16-le')
-    if name.lower().endswith('\\coreclr.dll'): base, path = u64(m), name
+    if name.lower() == 'coreclr.dll' or name.lower().endswith('\\coreclr.dll'): base, path, stamp = u64(m), name, u32(m + 16)
 if base is None: print('no coreclr.dll module'); sys.exit()
-pe = open(subprocess.run(['wslpath', '-u', path], capture_output=True, text=True, check=True).stdout.strip(), 'rb').read()
+if '\\' in path: pe = open(subprocess.run(['wslpath', '-u', path], capture_output=True, text=True, check=True).stdout.strip(), 'rb').read()
+else:
+    # A triage dump names modules without their folders: the coreclr.dll here whose header
+    # has the module's time stamp (the player's own, or an installed runtime's).
+    pe = None
+    for f in sys.argv[2:] + sorted(glob.glob('/mnt/c/Program Files/dotnet/shared/Microsoft.NETCore.App/*/coreclr.dll')):
+        try: b = open(f, 'rb').read()
+        except OSError: continue
+        if struct.unpack_from('<I', b, struct.unpack_from('<I', b, 0x3C)[0] + 8)[0] == stamp: pe = b; break
+    if pe is None: print('no coreclr.dll with the module\'s time stamp'); sys.exit()
 nt = struct.unpack_from('<I', pe, 0x3C)[0]
 count, optional = struct.unpack_from('<H12xH', pe, nt + 6)
 mem = sorted((u64(streams[5] + 4 + 16 * i), u32(streams[5] + 12 + 16 * i)) for i in range(u32(streams[5])))
@@ -850,6 +859,14 @@ linux_crash_window() {
         lrender "$lstage/blocked-$lang.png" --theme light --scale 1 --sample blocked --language "$lang" \
             && png_check "blocked file, light, $lang" "$lstage/blocked-$lang.png" 440 F7F4ED FFFCF6 F7F4ED 20,52,108,108 || fail "linux crash window: blocked $lang render"
     done
+    # The failures Moono reports itself (cw_report.failure), in every language.
+    local failure
+    for failure in sandbox graphics write; do
+        for lang in en zh $crash_languages; do
+            lrender "$lstage/$failure-$lang.png" --theme dark --scale 1 --sample "$failure" --language "$lang" \
+                && png_check "$failure failure, dark, $lang" "$lstage/$failure-$lang.png" 440 100C0A 191512 1D1A17 || fail "linux crash window: $failure $lang render"
+        done
+    done
     lrender "$lstage/text.png" --theme dark --scale 1 --text-size 2.25 --sample managed --details-open && png_check "dark, 100%, text size 225%" "$lstage/text.png" 715 100C0A 191512 1D1A17 \
         || fail "linux crash window: text size render"
     zip_input "$lstage/zip-in"
@@ -982,6 +999,14 @@ crash_window() {
         render "$wstage\\blocked-$lang.png" --theme light --scale 1 --sample blocked --language "$lang" \
             && png_check "blocked file, light, $lang" "$stage/blocked-$lang.png" 440 F7F4ED FFFCF6 F7F4ED 20,52,108,108 || fail "windows crash window: blocked $lang render ($render_why)"
     done
+    # The failures Moono reports itself (cw_report.failure), in every language.
+    local failure
+    for failure in sandbox graphics write; do
+        for lang in en zh $crash_languages; do
+            render "$wstage\\$failure-$lang.png" --theme dark --scale 1 --sample "$failure" --language "$lang" \
+                && png_check "$failure failure, dark, $lang" "$stage/$failure-$lang.png" 440 100C0A 191512 1D1A17 || fail "windows crash window: $failure $lang render ($render_why)"
+        done
+    done
     # Windows' text size at its largest: the window widens by half as much (440 x 1.625).
     render "$wstage\\text.png" --theme dark --scale 1 --text-size 2.25 --sample managed --details-open && png_check "dark, 100%, text size 225%" "$stage/text.png" 715 100C0A 191512 1D1A17 \
         || fail "windows crash window: text size render ($render_why)"
@@ -1039,7 +1064,15 @@ linux_crash_window_a11y() {
     local lstage="$tmp/a11y" display xpid gpid bpid lpid mpid status=0 addr
     mkdir -p "$lstage/home/Downloads" "$lstage/live" "$lstage/run"
     chmod 700 "$lstage/run"
-    dbus-daemon --session --fork --nopidfile --print-address=3 --print-pid=4 3> "$lstage/bus.txt" 4> "$lstage/bus.pid" || { fail "linux crash window accessibility: no session bus"; return; }
+    # A session bus that starts nothing by activation: with the standard one, the GetAddress call
+    # below could start a second at-spi-bus-launcher (the bus's service file) before this one owns
+    # org.a11y.Bus, reading the user's dconf; won by it, assistive technology could be on from the
+    # start, and the ScreenReaderEnabled set below written to the user's settings.
+    printf '%s\n' '<busconfig><type>session</type>' "<listen>unix:dir=$lstage</listen><auth>EXTERNAL</auth>" \
+        '<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy>' \
+        '</busconfig>' > "$lstage/bus.conf"
+    dbus-daemon --config-file="$lstage/bus.conf" --fork --nopidfile --print-address=3 --print-pid=4 3> "$lstage/bus.txt" 4> "$lstage/bus.pid" \
+        || { fail "linux crash window accessibility: no session bus"; return; }
     bpid=$(cat "$lstage/bus.pid")
     (
         export DBUS_SESSION_BUS_ADDRESS; DBUS_SESSION_BUS_ADDRESS=$(head -1 "$lstage/bus.txt")
@@ -1190,6 +1223,7 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
             [ -n "${positional:-}" ] && env="$env \$env:ONI_TEST_WER_POSITIONAL = '1';"
             [ -n "${no_read:-}" ] && env="$env \$env:ONI_TEST_DUMP_NO_READ = '1';"
             [ -n "${add_ms:-}" ] && env="$env \$env:ONI_TEST_DUMP_ADD_MS = '$add_ms';"
+            [ -n "${dac:-}" ] && env="$env \$env:ONI_MOONO_DUMP_DAC = '$dac';"
             # shellcheck disable=SC2016  # PowerShell's $false and $psi, written literally
             [ -n "${2:-}" ] && { shell='$false'; redirect="\$psi.RedirectStandardError = \$true;"; }
             local case="${name:-$1${2:+-$2}${extra:+-full}}" try
@@ -1245,7 +1279,9 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
         # SIM_Initialize), which would park the faulting thread for good: set aside, ours stays
         # first, and a fault on a native thread (waited for or not) or inside SimDLL itself ends
         # the game with our record and dump. The save resumed from the menu (windows-run-home.sh),
-        # windowed on the second monitor without the focus, with the offline Steam double.
+        # windowed on the second monitor without the focus, with the offline Steam double that
+        # owns the save's DLC (windows_steam_double: without it a Spaced Out save loads in
+        # base-game mode, where SimDLL fast-fails).
         save="$root/tests/e2e/fixtures/early-base.sav"
         [ -f "$save" ] || save="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/../tests/e2e/fixtures/early-base.sav"
         if [ -f "$save" ] && [ -f "$root/out/win/steamstub/steam_api64.dll" ]; then
@@ -1253,14 +1289,38 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
             play="--native-override steam_api64=$wstage\\steamstub\\steam_api64.dll -screen-fullscreen 0 -monitor 2 --no-focus"
             for kind in thread thread-async sim; do
                 bash "$root/scripts/windows-run-home.sh" "$stage/$kind-loaded" "$save" > /dev/null
+                cp "$(windows_steam_double "$stage/$kind-loaded")" "$stage/steamstub/steam_api64.dll"
                 name=$kind-loaded run "$kind:300" && {
                     expect "windows $kind (loaded): SimDLL's filter set aside" "$log" 'test native crash: crash filters set aside, ours first: SimDLL\.dll [0-9]+'
                     if [ "$kind" = sim ]; then
                         expect "windows sim (loaded): fault in SimDLL" "$log" 'native crash: 0xC0000005 [a-z -]+ .* in SimDLL\.dll\+0x[0-9A-F]+'
                         expect "windows sim (loaded): end" "$log" 'native crash: the process ended with 0xC0000005'
+                        # A crash's breadcrumb has no time: it would count on while Windows
+                        # Error Reporting holds the process, and read as a stall.
+                        expect "windows sim (loaded): breadcrumb" "$log" 'native crash: breadcrumbs: the main thread was in [^;]+ when the game crashed'
+                        refuse "windows sim (loaded): breadcrumb without a time" "$log" 'native crash: breadcrumbs: [^;]*for at least'
                         dumped "sim (loaded)" 0xC0000005
                     else crashed "$kind (loaded)" 0xC0000005 '[[:space:]]*$'; fi; }
             done
+            # A hang inside a named callback: a script's Update spins in a loaded colony. The
+            # watcher's hang line names the callback from the breadcrumbs, and its triage dump
+            # gives `moono crash` the main thread's managed stack, down to the spinning method. A
+            # framework-dependent player (out/win/host) has no runtime of its own beside it for
+            # the watcher's data access library: the installed one's, registered with dbghelp.
+            bash "$root/scripts/windows-run-home.sh" "$stage/hang-update" "$save" > /dev/null
+            cp "$(windows_steam_double "$stage/hang-update")" "$stage/steamstub/steam_api64.dll"
+            dac=$([ -f "$stage/host/coreclr.dll" ] || echo system) name=hang-update run hang-update:5 && {
+                expect "windows hang-update: breadcrumb" "$log" 'native crash: hang: the main thread was in OniMoono\.TestHooks\.HangingScript\.Update for at least [0-9,]+ ms \(frame: Update\)'
+                expect "windows hang-update: end" "$log" 'native crash: the process ended with 0xCFFFFFFF \(ended by Windows as not responding \(a hang\)\)'
+                expect "windows hang-update: device thread" "$log" "native crash: breadcrumbs: .*the device thread's last operation started: device: "
+                if [ -n "$hdump" ]; then
+                    zip="$stage/hang-update.zip"
+                    (cd "$dir" && python3 -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); [z.write(f) for f in sys.argv[2:]]' "$zip" Player.log "${hdump##*/}")
+                    read=$("$root/scripts/moono" crash --no-duplicates --symbols "$stage/host" "$zip" 2>&1) || true
+                    grep -q 'OniMoono\.TestHooks\.HangingScript\.SpinUntilEnded' <<< "$read" \
+                        && pass "windows hang-update: moono crash reads the managed stack from the triage dump ($(du -k "$hdump" | cut -f1) KB)" \
+                        || fail "windows hang-update: moono crash: $(grep -a 'managed stack\|debugger skipped' <<< "$read" | head -3 | tr '\n' ' ')"
+                else fail "windows hang-update: no hang dump"; fi; }
             unset play
         else fail "windows thread (loaded): no tests/e2e/fixtures/early-base.sav or out/win/steamstub"; fi
         run stack-overflow && crashed stack-overflow 0xC00000FD
@@ -1282,6 +1342,20 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
             want=$(sed -nE 's/.*test native crash: managed-av on thread ([0-9]+) at (0x[0-9A-F]+).*/0xC0000005 thread \1 address \2, context at the fault/p' "$log" | head -1)
             got=$( [ -n "$dump" ] && dump_fault "$dump") || true
             [ -n "$want" ] && [ "$got" = "$want" ] && pass "windows managed-av: dump exception $got" || fail "windows managed-av: dump exception ${got:-no dump}, not ${want:-known}"; }
+        # A null read in the runtime's own code on a thread other than the main one, which the
+        # runtime ends the process for from inside its vectored handler ("Internal CLR error.", a
+        # background GC's fault in play): the dump's exception is that fault, on its thread, at
+        # an address in the first 64 KB, with its context, in coreclr.dll (first_of_all).
+        run runtime-null && { expect "windows runtime-null: runtime text" "$log" 'native crash: runtime: Fatal error\.'
+            expect "windows runtime-null: internal error" "$log" 'native crash: runtime: Internal CLR error\. \(0x80131506\)'
+            expect "windows runtime-null: end" "$log" 'native crash: the process ended with 0xC0000005'
+            main=$(sed -nE 's/.*test native crash: runtime-null on thread ([0-9]+) .*/\1/p' "$log" | head -1)
+            got=$( [ -n "$dump" ] && dump_fault "$dump") || true
+            module=$( [ -n "$dump" ] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from moono_cli import dumps; print(dumps.minidump_info(sys.argv[2]).get("exception_module", "none").split("+")[0])' "$root/scripts" "$dump") || true
+            if [[ "$got" =~ ^0xC0000005\ thread\ ([0-9]+)\ address\ 0x([0-9A-F]+),\ context\ at\ the\ fault$ ]] && [ -n "$main" ] \
+                && [ "${BASH_REMATCH[1]}" != "$main" ] && (( 16#${BASH_REMATCH[2]} < 0x10000 )) && [ "$module" = coreclr.dll ]; then
+                pass "windows runtime-null: dump exception $got in $module (main thread $main)"
+            else fail "windows runtime-null: dump exception ${got:-no dump} in ${module:-?} (main thread ${main:-unknown})"; fi; }
         # Windows Error Reporting off (SEM_NOGPFAULTERRORBOX): nothing sees a fast fail.
         run fastfail && { expect "windows fastfail: end" "$log" 'native crash: the process ended with 0xC0000409 \(fast fail'; [ -z "$dump" ] && pass "windows fastfail: no dump" || fail "windows fastfail: a dump"; }
         # With Windows Error Reporting on, as in play: its record names the module and offset, and
@@ -1340,8 +1414,8 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
             expect "windows failfast: end" "$log" 'native crash: the process ended with 0x80131623'; dumped failfast none; }
         # Windows' application control refusing a player assembly (#135): the runtime's text, and
         # the record saying so plainly (the window shows its page for it: see crash_window).
-        run blocked && { expect "windows blocked: runtime text" "$log" 'native crash: runtime: Unhandled exception\. System\.IO\.FileLoadException: .*Brutal\.Vulkan\.dll.*\(0x800711C7\)'
-            expect "windows blocked: said plainly" "$log" 'native crash: Windows blocked Brutal\.Vulkan\.dll \(an application control policy'; }
+        run blocked && { expect "windows blocked: runtime text" "$log" 'native crash: runtime: Unhandled exception\. System\.IO\.FileLoadException: .*OniMoono\.Desktop\.dll.*\(0x800711C7\)'
+            expect "windows blocked: said plainly" "$log" 'native crash: Windows blocked OniMoono\.Desktop\.dll \(an application control policy'; }
         run managed-null && { expect "windows managed-null: caught" "$log" 'test native crash: the null reference was caught'
             refuse "windows managed-null: no crash line" "$log" '\[engine\] native crash:'; [ -z "$dump" ] && pass "windows managed-null: no dump" || fail "windows managed-null: a dump"; }
         # The watcher keeps the two newest dumps: three crashes in one run home after three old
@@ -1376,7 +1450,7 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
                 [ "$code" = none ] && pass "windows $1: hang dump, no exception ($(du -k "$hdump" | cut -f1) KB)" || fail "windows $1: hang dump exception $code"
                 [[ "$comment" =~ ^hang:\ the\ window\ has\ not\ answered\ Windows\ for\ 5\ s\;\ main\ thread\ [0-9]+ ]] \
                     && pass "windows $1: hang dump comment" || fail "windows $1: hang dump comment: $comment"
-                local data; data=$(dump_runtime_data "$hdump")
+                local data; data=$(dump_runtime_data "$hdump" "$stage/host/coreclr.dll")
                 [[ "$data" == coreclr\ data* ]] && pass "windows $1: hang dump holds the runtime's statics ($data)" || fail "windows $1: hang dump: $data"
                 local handles; handles=$(dump_handles "$hdump")
                 [[ "$handles" =~ ^[0-9]+\ handles\ \([1-9][0-9]*\ with\ a\ type\),\ [1-9][0-9]*\ events\ \([1-9] ]] && pass "windows $1: hang dump holds the handles ($handles)" || fail "windows $1: hang dump: $handles"
@@ -1405,6 +1479,27 @@ if [ "$which" = windows ] || [ "$which" = both ]; then
         run hang-recover && { expect "windows hang-recover: logged" "$log" '\[engine\] hang: the window did not answer Windows for [0-9]+ s \(from [0-9]{2}:[0-9]{2}:[0-9]{2}, before the first frame\); a dump was written [0-9]+ s in: .*hang-[0-9]{8}-[0-9]{6}\.dmp \([0-9]+ KB; the game paused [0-9]+ ms for it\)'
             refuse "windows hang-recover: no crash record" "$log" '\[engine\] native crash:'
             hang_dump_checks hang-recover; }
+        # #222: a session writes one hang dump. A hang that goes on gets it; the second, which
+        # ends the game, is logged without one, and the record names the first's.
+        run hang-twice && { expect "windows hang-twice: the first logged with its dump" "$log" '\[engine\] hang: the window did not answer Windows for [0-9]+ s \(from [0-9]{2}:[0-9]{2}:[0-9]{2}, before the first frame\); a dump was written [0-9]+ s in: .*hang-[0-9]{8}-[0-9]{6}\.dmp'
+            expect "windows hang-twice: the second has no dump" "$log" 'native crash: the window stopped answering Windows [0-9]+ s before the end \(main thread [0-9]+, before the first frame\); no dump \(one already this session\)'
+            expect "windows hang-twice: end" "$log" 'native crash: the process ended with 0xCFFFFFFF \(ended by Windows as not responding \(a hang\)\)'
+            expect "windows hang-twice: the first's dump named" "$log" "native crash: earlier hang dumps this session: [^,]*${hdump##*/} \([0-9]+ KB\)[[:space:]]*\$"
+            [ "$(ls "$dir"/hang-*.dmp 2> /dev/null | wc -l)" = 1 ] && pass "windows hang-twice: one hang dump" || fail "windows hang-twice: $(ls "$dir"/hang-*.dmp 2> /dev/null | wc -l) hang dumps"; }
+        # During a colony load (the breadcrumbs' load count, as SaveLoader.Load sets it): a hang
+        # whose load moves writes no dump, and the game logs it as the load's; one whose load
+        # stands still gets its dump 15 s after the load's last move, then the end.
+        run hang-load && { expect "windows hang-load: the moving load's hang logged" "$log" '\[engine\] hang: the window did not answer Windows for [0-9]+ s \(from [0-9]{2}:[0-9]{2}:[0-9]{2}, before the first frame\) during a colony load(; [^;]*)?; no dump \(the load went on\)'
+            expect "windows hang-load: record" "$log" 'native crash: the window stopped answering Windows [0-9]+ s before the end \(main thread [0-9]+, before the first frame\) during a colony load; a dump was written [0-9]+ s in \([0-9]+ KB; the game paused [0-9]+ ms for it\)'
+            expect "windows hang-load: end" "$log" 'native crash: the process ended with 0xCFFFFFFF \(ended by Windows as not responding \(a hang\)\)'
+            in=$(sed -nE 's/.*during a colony load; a dump was written ([0-9]+) s in.*/\1/p' "$log" | head -1)
+            [ -n "$in" ] && [ "$in" -ge 13 ] && pass "windows hang-load: the dump waited for the stalled load ($in s in)" || fail "windows hang-load: dump written ${in:-never} s in"
+            if [ -n "$hdump" ]; then
+                comment=$(dump_comment "$hdump")
+                [[ "$comment" =~ ^hang:\ the\ window\ has\ not\ answered\ Windows\ for\ [0-9]+\ s,\ during\ a\ colony\ load\ that\ made\ no\ progress\ for\ 1[4-9]\ s\;\ main\ thread\ [0-9]+ ]] \
+                    && pass "windows hang-load: hang dump comment" || fail "windows hang-load: hang dump comment: $comment"
+            else fail "windows hang-load: no hang dump"; fi
+            [ "$(ls "$dir"/hang-*.dmp 2> /dev/null | wc -l)" = 1 ] && pass "windows hang-load: one dump, the stalled load's" || fail "windows hang-load: $(ls "$dir"/hang-*.dmp 2> /dev/null | wc -l) hang dumps"; }
         # --crash-dumps off: the record, no dump.
         extra='--crash-dumps off' name=hang-off run hang && { expect "windows hang (dumps off): record" "$log" 'native crash: the window stopped answering Windows [0-9]+ s before the end \(main thread [0-9]+, before the first frame\); no dump \(--crash-dumps off\)'
             refuse "windows hang (dumps off): no dump line" "$log" 'native crash dump:'

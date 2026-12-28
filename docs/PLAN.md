@@ -1,7 +1,7 @@
 # Plan
 
 Goal: Oxygen Not Included's original managed code and data running on .NET 10 CoreCLR with
-Unity's engine replaced by our implementation on BRUTAL, at close to parity with the original
+Unity's engine replaced by our implementation, at close to parity with the original
 (float bit-exactness excluded). Architecture: `docs/ARCHITECTURE.md`. Evidence:
 `docs/research/`.
 
@@ -21,7 +21,7 @@ Unity's engine replaced by our implementation on BRUTAL, at close to parity with
 
 ## Environment
 
-- .NET SDK 10.0.402 at `~/.dotnet` (`DOTNET_ROOT=$HOME/.dotnet`).
+- .NET SDK 10.0.405 at `~/.dotnet` (`DOTNET_ROOT=$HOME/.dotnet`).
 - Game: `~/projects/oni-linux` (Linux build, Unity 6000.3.5f2, base game, no DLC).
 - GL: WSLg Mesa d3d12 — `GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA` gives
   GL 4.6 core on the RTX 3090; llvmpipe (GL 4.5) is the software fallback for CI-like runs.
@@ -37,8 +37,8 @@ Unity's engine replaced by our implementation on BRUTAL, at close to parity with
 ### M0 — Foundations
 
 1. Solution skeleton per *ARCHITECTURE §8*: `Directory.Build.props`, `Directory.Packages.props`
-   (central versions: `Ahwoo.BRUTAL.*` 2026.10.x, xunit, compat packages), `.editorconfig`,
-   analyzer policy, `global.json` pinning SDK 10.0.402.
+   (central versions: xunit, compat packages), `.editorconfig`,
+   analyzer policy, `global.json` pinning SDK 10.0.405.
 2. `tools/FacadeGen`: reads Unity's original module assemblies to map type → module, intersects
    with the types implemented in `OniMoono.UnityEngine`, and emits one facade project per
    module (`UnityEngine.CoreModule` … plus `UnityEngine.dll`), version 0.0.0.0, unsigned.

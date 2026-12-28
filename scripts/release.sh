@@ -2,7 +2,7 @@
 # Builds the release archives into out/release (from WSL: the Windows player's OniMoono.exe is
 # built with MSVC, scripts/build-native-host.sh; the Linux player's OniMoono in Docker,
 # scripts/build-native-host-linux.sh): the self-contained player for Windows and for
-# Linux, each with its setup script, the README and BRUTAL's NOTICE.txt, under one top folder
+# Linux, each with its setup script, the README and NOTICE.txt, under one top folder
 # named oni-moono (extracting a newer release over an older one keeps the paths the same).
 #   MOONO_RELEASE=vYYYY.MM.DD.NN scripts/release.sh [VERSION]
 #                                     (VERSION defaults to scripts/release-version.sh's: the
@@ -32,6 +32,7 @@ if [ "$tag" != none ] && ! [[ "$tag" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}
     exit 1
 fi
 source "$(dirname "$0")/env.sh"
+unset ONI_NATIVE_LIBS # a release's native libraries are built from source, not taken from another
 platforms="${MOONO_PLATFORMS:-windows linux}"
 release_prop=(); [ "$tag" = none ] || release_prop=(-p:MoonoRelease="$tag")
 # python3, or on a Windows runner python.
@@ -107,8 +108,8 @@ if [ -n "${MOONO_STUB_EXE:-}" ]; then
     cp "$MOONO_STUB_EXE" "$win/player/OniMoono.exe"
 fi
 check=$($py -I "$root/scripts/check-windows-host.py" --no-test-hooks "$win/player/OniMoono.exe") || { echo "$check"; exit 1; }
-# vma.dll and shaderc_shared.dll built from source with the static C runtime, in place of the
-# packages', which need an MSVCP140.dll of 14.40 or later (#126).
+# The native libraries (GLFW, FreeType, SDL and the others), built from source with the static C
+# runtime (#126).
 "$root/scripts/build-native-libs.sh" "$win/player"
 # The launcher's screen-reader support (AccessKit), built from source with the static C runtime.
 "$root/scripts/build-accesskit.sh" windows "$win/player"

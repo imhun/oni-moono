@@ -45,7 +45,8 @@ namespace OniMoono.Host.Sandbox
         Func<string, string?> HoldsPrograms,
         IReadOnlyList<(string Path, bool Write, string Why)>? Extra = null,
         IReadOnlyList<Grant>? Preferences = null,
-        IReadOnlyList<string>? Own = null);
+        IReadOnlyList<string>? Own = null,
+        string? NamedLog = null);
 
     /// The sandbox for one start (docs/SANDBOX.md, "How it's built"): an LPAC AppContainer with
     /// the capabilities and job limits below, and the grants to its SID alone, all revoked when
@@ -127,6 +128,8 @@ namespace OniMoono.Host.Sandbox
                 if (!write && i.ReadableByEveryLpac(path)) plan.AlreadyReadable.Add(path);
                 else plan.Grants.Add(new Grant(GrantKind.Folder, path, write ? Modify : ReadExecute, true, why));
             }
+            // `--log`'s file, which can be anywhere: that file alone (NamedLog).
+            if (i.NamedLog != null) plan.Grants.Add(new Grant(GrantKind.File, i.NamedLog, Modify, false, "the log named with --log (read, write)", Optional: true));
             foreach (var folder in i.Folders)
             {
                 // Moono's own folders are never written: the policy's folder is shared to read.
@@ -146,10 +149,38 @@ namespace OniMoono.Host.Sandbox
                 plan.Grants.Add(new Grant(GrantKind.Folder, folder.Path, folder.Write ? Modify : ReadExecute, true, $"the policy's folder ({(folder.Write ? "read, write" : "read")})"));
             }
             plan.Grants.AddRange(i.Preferences ?? []);
+            plan.MergeSameFolders();
             // Opening anything under HKEY_CURRENT_USER opens its root first.
             plan.Grants.Add(new Grant(GrantKind.Key, "", ReadControl, false, "HKEY_CURRENT_USER itself (open)"));
             plan.Grants.Add(new Grant(GrantKind.Key, i.PrefsKey, KeyAll, false, "the game's PlayerPrefs (read, write)"));
             return plan;
+        }
+
+        /// One grant a folder or file: a second grant on the same one (the policy's folder that is
+        /// the game's Documents folder, say) would replace the first's entry (Acl.Grant), so the
+        /// two become one with the rights of both and both reasons (#224: a policy folder to read
+        /// took the game's saves folder's write away).
+        void MergeSameFolders()
+        {
+            static string Key(string path) => path.Length > 3 ? path.TrimEnd('\\', '/') : path;
+            for (int a = 0; a < Grants.Count; a++)
+            {
+                if (Grants[a].Kind is not (GrantKind.Folder or GrantKind.File)) continue;
+                for (int b = a + 1; b < Grants.Count;)
+                {
+                    var first = Grants[a];
+                    var other = Grants[b];
+                    if (other.Kind != first.Kind || !string.Equals(Key(first.Target), Key(other.Target), StringComparison.OrdinalIgnoreCase)) { b++; continue; }
+                    Grants[a] = first with
+                    {
+                        Access = first.Access | other.Access,
+                        Inherit = first.Inherit || other.Inherit,
+                        Why = first.Why + "; " + other.Why,
+                        Optional = first.Optional && other.Optional,
+                    };
+                    Grants.RemoveAt(b);
+                }
+            }
         }
 
         /// GetVolumeInformation's FILE_PERSISTENT_ACLS: the volume keeps access lists (NTFS,
@@ -172,6 +203,7 @@ namespace OniMoono.Host.Sandbox
             (GrantKind.Folder, ReadExecute) => "read and run",
             (GrantKind.Folder, Modify) => "modify",
             (GrantKind.File, ReadExecute) => "read and run",
+            (GrantKind.File, Modify) => "modify",
             (GrantKind.Key, ReadControl) => "read its permissions",
             (GrantKind.Key, KeyRead) => "read",
             (GrantKind.Key, KeyAll) => "full",

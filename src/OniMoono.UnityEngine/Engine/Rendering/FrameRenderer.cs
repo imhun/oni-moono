@@ -32,6 +32,8 @@ namespace OniMoono.Engine.Rendering
         /// (tools/UnityProbe PROBE_SCENARIO=negscale); particles and lines, whose geometry is
         /// built here, keep it too.
         public bool Mirrored;
+        /// SpriteRenderer.maskInteraction: 0 none, 1 inside a mask, 2 outside one.
+        public int MaskInteraction;
 
         /// The matrix mirrors what it draws: its 3 × 3 part (rotation and scale) has a negative
         /// determinant, from one or three negative scale axes, through any parents (two make a
@@ -57,6 +59,7 @@ namespace OniMoono.Engine.Rendering
             Sequence = 0;
             Queued = false;
             Mirrored = false;
+            MaskInteraction = 0;
         }
     }
 
@@ -74,6 +77,11 @@ namespace OniMoono.Engine.Rendering
         /// when that camera renders again.
         public bool DuringRender;
         public bool OrbitalBackdrop;
+        /// A box (world space) holding everything the draw can put on screen, given by its
+        /// caller (CulledDraws): a camera whose view misses it skips the draw. The draw keeps
+        /// the mesh's own bounds for its sorting distance.
+        public bool HasCullBounds;
+        public Bounds CullBounds;
     }
 
     /// Unity's built-in forward renderer, independent of the graphics device (ARCHITECTURE §3.5).
@@ -1897,6 +1905,11 @@ namespace OniMoono.Engine.Rendering
                     else if (q.OrbitalBackdrop && SeparatingSky) continue;
                     var bounds = mesh.QueuedWorldBounds(q.Matrix);
                     if (!frustum.Intersects(bounds)) continue;
+                    if (q.HasCullBounds && !frustum.Intersects(q.CullBounds))
+                    {
+                        RenderSplit.QueuedCulledByBounds++;
+                        continue;
+                    }
                     var item = NewDrawItem();
                     item.Mesh = mesh;
                     item.SubMesh = Math.Clamp(q.SubMesh, 0, Math.Max(0, mesh.SubMeshes.Count - 1));
@@ -2140,7 +2153,12 @@ namespace OniMoono.Engine.Rendering
             props.SetVector(RendererColor, Vector4.one);
             props.SetVector(Flip, new Vector4(1f, 1f, 0f, 0f));
             foreach (var material in r.Materials)
-                if (material) draws.Add(Item(r, mesh, 0, material, props));
+            {
+                if (!material) continue;
+                var item = Item(r, mesh, 0, material, props);
+                item.MaskInteraction = r.MaskInteraction;
+                draws.Add(item);
+            }
         }
     }
 }

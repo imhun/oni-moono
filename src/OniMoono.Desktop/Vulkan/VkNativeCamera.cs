@@ -2,7 +2,7 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Brutal.VulkanApi;
+using static OniMoono.Desktop.Vulkan.Vk;
 using OniMoono.Desktop.D3d11;
 using OniMoono.Engine;
 using OniMoono.Engine.Rendering;
@@ -71,6 +71,8 @@ namespace OniMoono.Desktop.Vulkan
             [NotNative(Abi)] public delegate* unmanaged<nint, int> DisplayTimed;
             [NotNative(Abi)] public delegate* unmanaged<View*, void> Read;
             [NotNative(Abi)] public delegate* unmanaged<nint, uint, NativeAsyncCamera.Frame*, double, int> Steer;
+            [NotNative(Abi)] public delegate* unmanaged<nint, double> DrawnFor;
+            [NotNative(Abi)] public delegate* unmanaged<int, View*, void> Grip;
         }
 
         static Api api;
@@ -85,7 +87,8 @@ namespace OniMoono.Desktop.Vulkan
             nint Get(string name) => NativeLibrary.TryGetExport(exe, name, out var p) ? p : 0;
             string[] names = ["moono_camera_start", "moono_camera_why", "moono_camera_pointer", "moono_camera_target", "moono_camera_acquire",
                 "moono_camera_handover", "moono_camera_warning", "moono_camera_background", "moono_camera_stop", "moono_camera_failed",
-                "moono_camera_stats", "moono_camera_motion", "moono_camera_display_timed", "moono_camera_read", "moono_camera_steer"];
+                "moono_camera_stats", "moono_camera_motion", "moono_camera_display_timed", "moono_camera_read", "moono_camera_steer",
+                "moono_camera_drawn_for", "moono_camera_grip"];
             var found = new nint[names.Length];
             for (int i = 0; i < names.Length; i++)
                 if ((found[i] = Get(names[i])) == 0) { why = "this OniMoono has no display thread (not Moono's own executable)"; return null; }
@@ -99,6 +102,8 @@ namespace OniMoono.Desktop.Vulkan
                 Stats = (delegate* unmanaged<nint, NativeAsyncCamera.Stats*, void>)found[10], Motion = (delegate* unmanaged<nint, CameraMotionReport*, void>)found[11],
                 DisplayTimed = (delegate* unmanaged<nint, int>)found[12], Read = (delegate* unmanaged<View*, void>)found[13],
                 Steer = (delegate* unmanaged<nint, uint, NativeAsyncCamera.Frame*, double, int>)found[14],
+                DrawnFor = (delegate* unmanaged<nint, double>)found[15],
+                Grip = (delegate* unmanaged<int, View*, void>)found[16],
             };
             return api;
         }
@@ -152,6 +157,17 @@ namespace OniMoono.Desktop.Vulkan
                 fixed (NativeAsyncCamera.Frame* f = &steered) return api.Steer(h, handovers, f, eventTime) != 0;
             }
             public static (int, AsyncCamera.Area, AsyncCamera.Area) ReadView() => Read();
+            /// A pan button going down: the view shown, which it grips, held there in every picture
+            /// drawn until Release (moono_camera_grip).
+            public static (int, AsyncCamera.Area) Grip()
+            {
+                View v;
+                api.Grip(1, &v);
+                return (v.Generation, new(v.Left, v.Bottom, v.Width, v.Height));
+            }
+            public static void Release() => api.Grip(0, null);
+            /// The refresh the last picture was drawn for, 0 before one (moono_camera_drawn_for).
+            public static double DrawnFor(nint h) => api.DrawnFor(h);
             public static void Stop(nint h) => api.Stop(h);
         }
 
@@ -206,8 +222,8 @@ namespace OniMoono.Desktop.Vulkan
             if (Sandboxed()) { why = "the sandbox runs it in the launcher, which does not present here"; return null; }
             var info = new StartInfo
             {
-                Size = sizeof(StartInfo), FrameSize = sizeof(NativeAsyncCamera.Frame), ViewSize = sizeof(View), QueueFamily = vk.QueueFamily,
-                Instance = vk.Instance.Handle.VkHandle, Physical = vk.Physical.VkHandle, Surface = (ulong)surface.VkHandle, X11Window = x11Window,
+                Size = sizeof(StartInfo), FrameSize = sizeof(NativeAsyncCamera.Frame), ViewSize = sizeof(View), QueueFamily = (int)vk.QueueFamily,
+                Instance = vk.Instance.Handle.Value, Physical = vk.Physical.Handle.Value, Surface = surface.Value, X11Window = x11Window,
             };
             nint h = a.Start(&info);
             if (h == 0) { why = Marshal.PtrToStringUTF8((nint)a.Why()); return null; }
@@ -232,7 +248,7 @@ namespace OniMoono.Desktop.Vulkan
         public bool Prepare(int w, int h, Action idle, out string why)
         {
             why = null;
-            if (w <= capacityWidth && h <= capacityHeight && !image.IsNull()) return true;
+            if (w <= capacityWidth && h <= capacityHeight && !image.IsNull) return true;
             idle();
             CameraTarget t;
             if (remote)
@@ -243,7 +259,7 @@ namespace OniMoono.Desktop.Vulkan
                 { if (t.Fd >= 0) CloseFd(t.Fd); remoteFailed = true; why = "the launcher's handover image is out of range"; return false; }
             }
             else if (api.Target(handle, Math.Max(w, capacityWidth), Math.Max(h, capacityHeight), &t) == 0) { why = "the native side's handover image"; return false; }
-            if (t.Fd < 0 && t.Serial == serial && !image.IsNull()) return true;
+            if (t.Fd < 0 && t.Serial == serial && !image.IsNull) return true;
             Release();
             try { return Import(t, out why); }
             finally { if (t.Fd >= 0) CloseFd(t.Fd); }
@@ -256,30 +272,30 @@ namespace OniMoono.Desktop.Vulkan
             var external = new VkExternalMemoryImageCreateInfo { HandleTypes = VkExternalMemoryHandleTypeFlags.OpaqueFdBit };
             var info = new VkImageCreateInfo
             {
-                Next = &external, ImageType = VkImageType._2D, Format = VkFormat.R8G8B8A8UNorm, Extent = new VkExtent3D(t.Width, t.Height, 1),
-                MipLevels = 1, ArrayLayers = 1, Samples = VkSampleCountFlags._1Bit, Tiling = VkImageTiling.Optimal,
+                Next = &external, ImageType = VkImageType.Type2d, Format = VkFormat.R8G8B8A8Unorm, Extent = new VkExtent3D(t.Width, t.Height, 1),
+                MipLevels = 1, ArrayLayers = 1, Samples = VkSampleCountFlags.Count1Bit, Tiling = VkImageTiling.Optimal,
                 Usage = VkImageUsageFlags.TransferSrcBit | VkImageUsageFlags.TransferDstBit | VkImageUsageFlags.SampledBit,
                 SharingMode = VkSharingMode.Exclusive, InitialLayout = VkImageLayout.Undefined,
             };
             VkImage img;
-            var r = vk.Device.PInvoke.vkCreateImage.Invoke(device, &info, null, &img);
+            var r = vk.Device.Fn.vkCreateImage(device, &info, null, &img);
             if (r != VkResult.Success) { why = $"vkCreateImage (handover) failed ({r})"; return false; }
             image = img;
             var requirementsInfo = new VkImageMemoryRequirementsInfo2 { Image = image };
             var requirements = new VkMemoryRequirements2();
-            vk.Device.PInvoke.vkGetImageMemoryRequirements2.Invoke(device, &requirementsInfo, &requirements);
-            if (((uint)requirements.MemoryRequirements.MemoryTypeBits & (1u << t.MemoryType)) == 0 || t.AllocationSize < (ulong)(long)requirements.MemoryRequirements.Size)
+            vk.Device.Fn.vkGetImageMemoryRequirements2(device, &requirementsInfo, &requirements);
+            if (((uint)requirements.MemoryRequirements.MemoryTypeBits & (1u << t.MemoryType)) == 0 || t.AllocationSize < requirements.MemoryRequirements.Size)
             { why = $"the handover memory (type {t.MemoryType}, {t.AllocationSize} bytes) does not fit the image"; return false; }
             var dedicated = new VkMemoryDedicatedAllocateInfo { Image = image };
             var import = new VkImportMemoryFdInfoKHR { Next = &dedicated, HandleType = VkExternalMemoryHandleTypeFlags.OpaqueFdBit, Fd = t.Fd };
-            var allocate = new VkMemoryAllocateInfo { Next = &import, AllocationSize = (Brutal.ByteSize64)(long)t.AllocationSize, MemoryTypeIndex = t.MemoryType };
+            var allocate = new VkMemoryAllocateInfo { Next = &import, AllocationSize = t.AllocationSize, MemoryTypeIndex = (uint)t.MemoryType };
             VkDeviceMemory mem;
-            r = vk.Device.PInvoke.vkAllocateMemory.Invoke(device, &allocate, null, &mem);
+            r = vk.Device.Fn.vkAllocateMemory(device, &allocate, null, &mem);
             if (r != VkResult.Success) { why = $"vkAllocateMemory (import of the handover image) failed ({r})"; return false; }
             memory = mem;
             // Imported, the descriptor belongs to the driver now.
             t.Fd = -1;
-            r = vk.Device.PInvoke.vkBindImageMemory.Invoke(device, image, memory, default);
+            r = vk.Device.Fn.vkBindImageMemory(device, image, memory, default);
             if (r != VkResult.Success) { why = $"vkBindImageMemory (handover) failed ({r})"; return false; }
             capacityWidth = t.Width;
             capacityHeight = t.Height;
@@ -351,8 +367,8 @@ namespace OniMoono.Desktop.Vulkan
 
         void Release()
         {
-            if (!image.IsNull()) vk.Device.DestroyImage(image, null);
-            if (!memory.IsNull()) vk.Device.FreeMemory(memory, null);
+            if (!image.IsNull) vk.Device.DestroyImage(image);
+            if (!memory.IsNull) vk.Device.FreeMemory(memory);
             image = default;
             memory = default;
             capacityWidth = capacityHeight = 0;

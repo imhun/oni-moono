@@ -84,32 +84,21 @@ namespace OniMoono.Host.Sandbox
                 foreach (var line in lines) Console.Error.WriteLine(line);
                 Console.Error.WriteLine("sandbox: could not be set up: " + e.Message);
                 AppendToLog(c.LogPath, lines.Append($"sandbox: could not be set up: {e.Message}").Select(c.Scrub));
-                // Never a silent start without it: the player turned it on to be safe.
-                if (dialog.Ask(StartText.TextWithEnglish(StartText.SandboxFailed, [e.Message]) + ModsChanged(support, c.PersistentDataPath, c.GameDir), warning: true, test: false) != true) return 2;
-                policy.Level = SandboxLevel.Off;
-                WritePolicy(policy, policyPath);
-                c.Settings.Sandbox = null;
-                WriteSettings(c);
-                LaunchStep.Log.Add($"sandbox: off (it could not be set up and the player turned it off: {e.Message})");
-                return null;
+                // Never a start without it: the player turns it off in the launcher.
+                if (e is not SetupFailed { Unexpected: false } && NativeCrashes.SandboxFailure(c, e.Message)) return 2;
+                dialog.Tell(StartText.TextWithEnglish(StartText.SandboxFailed, [e.Message]), error: true, test: false);
+                return 2;
             }
         }
 
-        sealed class SetupFailed(string message) : Exception(message);
+        sealed class SetupFailed(string message, bool unexpected = true) : Exception(message)
+        {
+            /// No cause the player can fix (a link): the crash window, for a report.
+            public bool Unexpected => unexpected;
+        }
 
         /// The game was started once: a failure after that is no setup failure.
         static bool started;
-
-        /// What sandboxed runs changed in the mods folder that will run without the sandbox, for a
-        /// question that lowers the level (ModsManifest.Question), each logged to `log` (the
-        /// start's log by default). The mods folder is Util.RootFolder's on macOS: the persistent
-        /// data folder's.
-        static string ModsChanged(string support, string persistentDataPath, string gameDir, List<string>? log = null)
-        {
-            var workshop = WorkshopContent(gameDir);
-            return ModsManifest.Question(support, Path.Combine(Path.GetFullPath(persistentDataPath), "mods"),
-                rel => workshop != null ? Path.Combine(workshop, rel) : null, log ?? LaunchStep.Log);
-        }
 
         /// Steam's downloads of the game's Workshop items (steamapps/workshop/content/457140 beside
         /// the game's app), or null.
@@ -170,20 +159,6 @@ namespace OniMoono.Host.Sandbox
 
         /// Control characters (a new line among them) as spaces.
         internal static string OneLine(string line) => BlockLog.OneLine(line);
-
-        /// The settings file written by the launcher, which runs outside the sandbox: only when no
-        /// folder from the game's folder down to it is a link (the game could make one), and through
-        /// a temporary file made new (PlayerSettings.Write).
-        static void WriteSettings(LaunchContext c)
-        {
-            if (GrantedPaths.Check(Path.GetFullPath(c.SettingsPath), [Path.TrimEndingDirectorySeparator(Path.GetFullPath(c.PersistentDataPath))]) is { Full: null, Why: var why })
-            {
-                LaunchStep.Log.Add($"sandbox: {c.SettingsPath} not written: {why}");
-                return;
-            }
-            try { c.Settings.Write(c.SettingsPath); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LaunchStep.Log.Add($"sandbox: could not write {c.SettingsPath}: {e.Message}"); }
-        }
 
         /// A folder made if missing, then its real path (links resolved: what the profile matches).
         static string Made(string path)
@@ -249,8 +224,17 @@ namespace OniMoono.Host.Sandbox
             var logsAsGiven = Path.GetDirectoryName(Path.GetFullPath(c.LogPath))!;
             foreach (var folder in new[] { dataAsGiven, logsAsGiven })
                 if (new DirectoryInfo(folder) is { Exists: true, LinkTarget: not null })
-                    throw new SetupFailed($"{folder} is a link, and the sandbox shares no folder through one");
+                    throw new SetupFailed($"{folder} is a link, and the sandbox shares no folder through one", unexpected: false);
             var data = Made(dataAsGiven);
+            // The launcher's Game data folder, when it isn't the default: shared for writing too,
+            // never through a link.
+            string? gameData = null;
+            if (c.GameData != null)
+            {
+                if (new DirectoryInfo(c.GameData) is { Exists: true, LinkTarget: not null }) throw new SetupFailed($"{c.GameData} is a link, and the sandbox shares no folder through one", unexpected: false);
+                gameData = SandboxMac.RealPath(c.GameData);
+            }
+            var dataRoot = gameData ?? data;
             var logs = Made(logsAsGiven);
             var temp = Private(Path.Combine(Path.GetTempPath(), "oni-moono-sandbox"));
             var libraries = Private(Path.Combine(Path.GetTempPath(), "oni-moono-sandbox-libraries"));
@@ -273,6 +257,7 @@ namespace OniMoono.Host.Sandbox
             // --native-override libraries (the offline Steam double).
             var extra = new List<(string, bool, string)>();
             if (o.RunHome != null) extra.Add((Made(o.RunHome), true, "the test run's run home (read, write)"));
+            if (gameData != null) extra.Add((gameData, true, "the game's data folder, the launcher's Game data folder (read, write)"));
             foreach (var (name, path) in o.NativeOverrides)
                 if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder && Directory.Exists(folder) && SandboxMac.RealPath(folder) is var real && !extra.Any(e => e.Item1 == real))
                     extra.Add((real, false, $"--native-override {name}'s folder (read)"));
@@ -298,7 +283,7 @@ namespace OniMoono.Host.Sandbox
             }
             // Links in the game's folder out of it (saves moved to another drive): their targets,
             // found again at each start (SandboxLinks; the profile refuses the game a link).
-            var links = SandboxLinks.Find(new SandboxLinks.Inputs([data], IgnoreCase: true, SandboxLinks.RealPath));
+            var links = SandboxLinks.Find(new SandboxLinks.Inputs(gameData != null ? [data, gameData] : [data], IgnoreCase: true, SandboxLinks.RealPath));
             lines.AddRange(SandboxLinks.Lines(links));
             folders.AddRange(SandboxLinks.Grants(links, ignoreCase: true).Select(target => new PolicyFolder(target, true)));
             var prefs = c.PrefsKey;
@@ -319,10 +304,10 @@ namespace OniMoono.Host.Sandbox
             // start an app the game put at the folder's path after the check (FolderOpening.RevealTarget).
             service.FolderOpener = "Finder";
             // The game's refused paths in its folder (WriteDenied): the game starts no dialog program.
-            service.GameFolder = data;
+            service.GameFolder = dataRoot;
             service.Links = SandboxLinks.ByLink(links);
             service.Tell = message => new DesktopDialog().Tell(message, error: true, test: false);
-            service.Folders = new FolderOpening(new[] { data, logs, gameDir, workshop }.OfType<string>())
+            service.Folders = new FolderOpening(new[] { data, gameData, logs, gameDir, workshop }.OfType<string>())
             {
                 Open = (folder, item, _) => Process.Start(new ProcessStartInfo("/usr/bin/open", ["-R", FolderOpening.RevealTarget(folder, item)]) { UseShellExecute = false })?.Dispose(),
             };
@@ -345,7 +330,7 @@ namespace OniMoono.Host.Sandbox
             Steam.SteamBroker? steam = null;
             if (Environment.GetEnvironmentVariable("ONI_MOONO_SANDBOX_NO_STEAM") == "1") lines.Add("sandbox: Steam left out (ONI_MOONO_SANDBOX_NO_STEAM=1); the game runs without Steam");
             else steam = Steam.SteamBroker.Start(o.NativeOverrides, policy, level, c.DataDir, workshop, writable, readable,
-                Path.Combine(SandboxPolicy.FolderIn(support), "steam-downloads"), lines, launcherLog, brokerFolder);
+                Path.Combine(SandboxPolicy.FolderIn(support), "steam-downloads"), lines, launcherLog, brokerFolder, o.GameArguments);
             var server = new UnixBrokerServer(socket, service, blockLog, lines, exe, line => { lock (launcherLog) launcherLog.Add(line); });
             // The launcher presents the game's pictures (SandboxPresent), unless turned off; its
             // window needs the main thread, which MainDispatcher gives it (Program).
@@ -365,7 +350,7 @@ namespace OniMoono.Host.Sandbox
             server.SteamBroker = steam;
             server.Start();
             var handover = new SandboxChild.Handover(socket, gameDir, Path.Combine(home, "Documents"), home, data, prefs, BlockLog.PathIn(support), playerDir,
-                OniMoono.Host.Install.VersionedStart.UpdatesFrom, SandboxLevels.Name(level), GitHubVersion: OniMoono.Host.Install.VersionedStart.GitHubVersion);
+                OniMoono.Host.Install.VersionedStart.UpdatesFrom, SandboxLevels.Name(level), GitHubVersion: OniMoono.Host.Install.VersionedStart.GitHubVersion, GameData: gameData);
             // The crash watcher's paths, from here: never from the record the game writes
             // (crash_mac.c, take_trust).
             var hidden = new StringBuilder();
@@ -375,11 +360,11 @@ namespace OniMoono.Host.Sandbox
             var trust = new Dictionary<string, string>
             {
                 ["ONI_MOONO_CRASH_TRUST_LOG"] = Path.GetFullPath(c.LogPath),
-                ["ONI_MOONO_CRASH_TRUST_SAVES"] = data,
+                ["ONI_MOONO_CRASH_TRUST_SAVES"] = dataRoot,
                 ["ONI_MOONO_CRASH_TRUST_HIDE"] = hidden.ToString(),
             };
             // The mods folder as this start finds it (ModsManifest), and Moono's loader mod's copy.
-            var modsFolder = Path.Combine(data, "mods");
+            var modsFolder = Path.Combine(dataRoot, "mods");
             var downloads = WorkshopContent(gameDir);
             var manifestPath = ModsManifest.PathIn(support);
             var (lastStart, _) = ModsManifest.Read(manifestPath);

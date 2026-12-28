@@ -54,9 +54,9 @@ msgctxt "STRINGS.MOONO.TWEAKS.UI.RESET_SECTION"
 msgid "RESET SECTION"
 msgstr "СБРОСИТЬ РАЗДЕЛ"
 
-msgctxt "STRINGS.MOONO.TWEAKS.UI.CHANGED"
-msgid "CHANGED"
-msgstr "ИЗМЕНЕНО"
+msgctxt "STRINGS.MOONO.TWEAKS.UI.CHANGED_TIP"
+msgid "Changed from the default."
+msgstr "Изменено относительно значения по умолчанию."
 
 msgctxt "STRINGS.MOONO.TWEAKS.UI.IN_LAUNCHER"
 msgid "IN THE LAUNCHER"
@@ -330,6 +330,14 @@ msgctxt "STRINGS.MOONO.TWEAKS.UI.GITHUB_OTHER_GAME"
 msgid "for another game update"
 msgstr "для другого обновления игры"
 
+msgctxt "STRINGS.MOONO.TWEAKS.UI.GITHUB_DATA_FOLDER"
+msgid "needs the Default game data folder"
+msgstr "нужна папка данных игры «По умолчанию»"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.GITHUB_DATA_FOLDER_WHY"
+msgid "Set the game data folder back to Default to use this version."
+msgstr "Чтобы использовать эту версию, верните папку данных игры на «По умолчанию»."
+
 msgctxt "STRINGS.MOONO.TWEAKS.UI.OVERLAP_REWRITES"
 msgid "{0} also patches {1} (it rewrites the game's code)."
 msgstr "Мод {0} тоже патчит {1} (переписывает код игры)."
@@ -381,6 +389,14 @@ msgstr "Возможно, в нём используется содержимо�
 msgctxt "STRINGS.MOONO.TWEAKS.UI.LOAD_FAILED_MORE"
 msgid "and {0} more"
 msgstr "и ещё {0}"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.SOUND_OFF_TITLE"
+msgid "NO SOUND"
+msgstr "НЕТ ЗВУКА"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.SOUND_OFF_BODY"
+msgid "The game couldn't open your sound device, so it plays without sound.\n\nIf you play in Moono's sandbox, starting the game without it may bring the sound back. Please report this on Moono's GitHub page with your Player.log."
+msgstr "Игре не удалось открыть звуковое устройство, поэтому она работает без звука.\n\nЕсли вы играете в песочнице Moono, запуск игры без неё может вернуть звук. Сообщите об этом на странице Moono на GitHub и приложите Player.log."
 
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.OPTIONS_GRAPHICS"
 msgid "Graphics"
@@ -482,30 +498,6 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDERER.OPENGL"
 msgid "opengl"
 msgstr "opengl"
 
-msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.TITLE"
-msgid "Render scale"
-msgstr "Масштаб рендера"
-
-msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.EFFECT"
-msgid "Renders below the window's resolution for more FPS, with softer edges."
-msgstr "Рендеринг ниже разрешения окна повышает FPS, но делает края мягче."
-
-msgctxt "STRINGS.MOONO.TWEAKS.ROWS.RENDER_SCALE.DETAIL"
-msgid "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart."
-msgstr "100% — максимальная четкость. На Intel Mac по умолчанию используются сбалансированные 75%. Меньшие значения быстрее. Требуется перезапуск."
-
-msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.1"
-msgid "Native (100%)"
-msgstr "Исходный (100%)"
-
-msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_75"
-msgid "Balanced (75%)"
-msgstr "Сбалансированный (75%)"
-
-msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.RENDER_SCALE.0_5"
-msgid "Performance (50%)"
-msgstr "Производительность (50%)"
-
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DXGI.TITLE"
 msgid "Present through Direct3D on Windows"
 msgstr "Вывод через Direct3D в Windows"
@@ -535,8 +527,8 @@ msgid "Auto HDR"
 msgstr "Автоматический HDR"
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.AUTO_HDR.EFFECT"
-msgid "Lets Windows' Auto HDR brighten the game on an HDR display. Applies from the next start."
-msgstr "Позволяет автоматическому HDR Windows сделать игру ярче на HDR-экране. Действует со следующего запуска."
+msgid "Lets Windows' Auto HDR brighten the game on an HDR display. Needs a restart."
+msgstr "Позволяет автоматическому HDR Windows сделать игру ярче на HDR-экране. Нужен перезапуск."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.AUTO_HDR.DETAIL"
 msgid "Windows (default) follows the Auto HDR switch in Windows' display settings."
@@ -602,6 +594,42 @@ msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC.LOW_MEMORY"
 msgid "low memory"
 msgstr "экономия памяти"
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.GC_PINNING.TITLE"
+msgid "Pin garbage collection threads"
+msgstr "Привязка потоков сборки мусора"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.GC_PINNING.EFFECT"
+msgid "Keeps each garbage collection thread on one processor. Needs a restart."
+msgstr "Каждый поток сборки мусора работает на одном процессоре. Нужен перезапуск."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.GC_PINNING.DETAIL"
+msgid "Auto (default) pins them, except on CPUs with performance and efficiency cores. Pinned is a little faster, but the game can freeze while another program keeps a processor busy. Only with Fast garbage collection."
+msgstr "Авто (по умолчанию) привязывает их, кроме процессоров с производительными и энергоэффективными ядрами. С привязкой чуть быстрее, но игра может зависнуть, пока другая программа загружает процессор. Только с быстрой сборкой мусора."
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC_PINNING.AUTO"
+msgid "auto"
+msgstr "авто"
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC_PINNING.ON"
+msgid "on"
+msgstr "вкл."
+
+msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.GC_PINNING.OFF"
+msgid "off"
+msgstr "выкл."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.LARGE_PAGES.TITLE"
+msgid "Large memory pages"
+msgstr "Большие страницы памяти"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.LARGE_PAGES.EFFECT"
+msgid "May raise the frame rate on large colonies. Needs a restart."
+msgstr "Может повысить частоту кадров в больших колониях. Нужен перезапуск."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.LARGE_PAGES.DETAIL"
+msgid "Experimental. After a colony loads, its memory is moved to 2 MB pages in the background. Small hitches are possible while that runs. Needs Linux 6.1 or newer."
+msgstr "Экспериментальная функция. После загрузки колонии её память в фоне переносится на страницы по 2 МБ. В это время возможны небольшие подтормаживания. Нужен Linux 6.1 или новее."
+
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.OPTIONS_SYSTEM"
 msgid "System"
 msgstr "Система"
@@ -665,6 +693,30 @@ msgstr "Начальное число дает ту же карту, что и �
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.EXACT_WORLDGEN.DETAIL"
 msgid "Off: borders between biomes can come out slightly different on new maps. Existing saves aren't affected."
 msgstr "Выкл.: границы биомов на новых картах могут получиться немного другими. Существующие сохранения не затрагиваются."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.KEEP_MODS_AFTER_CRASH.TITLE"
+msgid "Keep mods on when the game crashes"
+msgstr "Не отключать моды при вылете"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.KEEP_MODS_AFTER_CRASH.EFFECT"
+msgid "The game doesn't turn mods off by itself after a crash."
+msgstr "Игра не отключает моды сама после вылета."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.KEEP_MODS_AFTER_CRASH.DETAIL"
+msgid "The crash window still marks the mods to blame, and you can turn them off there. A mod that fails to load stays on too."
+msgstr "Окно вылета по-прежнему отмечает виновные моды, и их можно отключить там. Мод, который не загрузился, тоже остаётся включённым."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MOD_SAFE_MODE.TITLE"
+msgid "Mod Safe Mode"
+msgstr "Безопасный режим модов"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MOD_SAFE_MODE.EFFECT"
+msgid "After a crash while loading mods, the next start loads none but translations."
+msgstr "После вылета во время загрузки модов следующий запуск загружает только переводы."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MOD_SAFE_MODE.DETAIL"
+msgid "Off: your mods always load, even after such a crash."
+msgstr "Выкл.: моды загружаются всегда, даже после такого вылета."
 
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.SAVING"
 msgid "Saving"
@@ -822,6 +874,62 @@ msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_PIPE_REBUILDS.EFFECT"
 msgid "Building or removing pipes doesn't stall the game."
 msgstr "Постройка или снос труб не подвешивает игру."
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CROWDING_CHECKS.TITLE"
+msgid "Faster critter crowding checks"
+msgstr "Быстрые проверки тесноты"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CROWDING_CHECKS.EFFECT"
+msgid "Building or digging where many critters roam doesn't stall the game."
+msgstr "Постройка или копание там, где много существ, не подвешивает игру."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CROWDING_CHECKS.DETAIL"
+msgid "When a tile or building changes an area, each critter in it counts the area's critters again and remakes the area's room, so a herd of thousands took a long pause. Each count now goes on from the last one and the rooms take less work, with the same result."
+msgstr "Когда плитка или постройка меняет область, каждое существо в ней заново считает существ области и пересоздаёт комнату области, поэтому стадо из тысяч вызывало долгую паузу. Теперь каждый подсчёт продолжает предыдущий, а комнаты требуют меньше работы, с тем же результатом."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_FOOD_SEARCH.TITLE"
+msgid "Faster critter meal searches"
+msgstr "Быстрый поиск еды существами"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_FOOD_SEARCH.EFFECT"
+msgid "Hungry critters look only at the items they can eat."
+msgstr "Голодные существа смотрят только на то, что могут съесть."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_FOOD_SEARCH.DETAIL"
+msgid "In the original, each one goes through everything around it, other critters included. That adds up where thousands live close together."
+msgstr "В оригинале каждое перебирает всё вокруг, включая других существ. Там, где тысячи живут вплотную, это накапливается."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CLOSEST_ITEMS.TITLE"
+msgid "Faster Bionic supply searches"
+msgstr "Быстрый поиск припасов для бионических дубликантов"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_CLOSEST_ITEMS.EFFECT"
+msgid "Less work for Bionic Duplicants finding power banks and other supplies."
+msgstr "Бионические дубликанты тратят меньше работы на поиск батарей и других припасов."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ARM_BATCHES.TITLE"
+msgid "Faster auto-sweeper updates"
+msgstr "Быстрое обновление автосборщиков"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ARM_BATCHES.EFFECT"
+msgid "Auto-sweepers' checks spread evenly over the CPU's cores."
+msgstr "Проверки автосборщиков равномерно распределяются по ядрам процессора."
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.CLOSEST"
+msgid "A Bionic Duplicant's power bank search ~1.1 → ~0.35 ms, ~0.36 ms a frame with 12 Bionic Duplicants"
+msgstr "Поиск батарей одним бионическим дубликантом ~1,1 → ~0,35 мс, ~0,36 мс за кадр при 12 бионических дубликантах"
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.ARMS"
+msgid "The auto-sweepers' update once a game second ~14 → ~9 ms"
+msgstr "Обновление автосборщиков раз в игровую секунду ~14 → ~9 мс"
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.CULL"
+msgid "A frame ~10.3 → ~9.8 ms, with about 460 of 690 animation draws a frame skipped"
+msgstr "Кадр ~10,3 → ~9,8 мс, около 460 из 690 отрисовок анимаций за кадр пропускаются"
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.CROWDING"
+msgid "The hitch after a tile change beside 5,000 critters ~1 s → ~0.05 s"
+msgstr "Подвисание после смены плитки рядом с 5 000 существ ~1 с → ~0,05 с"
+
 msgctxt "STRINGS.MOONO.TWEAKS.GAINS.PIPES"
 msgid "Each pipe network rebuild ~25 ms shorter on a colony with 27,000 pipes (~57 → ~32 ms)"
 msgstr "Каждая перестройка сети труб короче на ~25 мс на колонии с 27 000 труб (~57 → ~32 мс)"
@@ -950,6 +1058,18 @@ msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_TABLE_ROWS.EFFECT"
 msgid "Consumables, Vitals and Priorities open much faster with many Duplicants."
 msgstr "Продовольствие, Показатели и Приоритеты открываются гораздо быстрее при множестве дубликантов."
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ERRANDS_TAB.TITLE"
+msgid "Smoother errands tab"
+msgstr "Плавная вкладка поручений"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ERRANDS_TAB.EFFECT"
+msgid "A building's Errands tab doesn't slow the game when it has many errands."
+msgstr "Вкладка «Поручения» здания не замедляет игру, когда поручений много."
+
+msgctxt "STRINGS.MOONO.TWEAKS.GAINS.ERRANDS"
+msgid "A building's Errands tab with 150 errands ~28 → ~2 ms a frame"
+msgstr "Вкладка «Поручения» здания со 150 поручениями ~28 → ~2 мс за кадр"
+
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ANIM_EVENTS.TITLE"
 msgid "Faster animation events"
 msgstr "Быстрые события анимаций"
@@ -981,6 +1101,14 @@ msgstr "Параллельная выгрузка анимаций"
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_ANIM_BATCHES.EFFECT"
 msgid "Animation data for the graphics card is prepared on several threads."
 msgstr "Данные анимаций для видеокарты готовятся в нескольких потоках."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.CULL_ANIM_BATCHES.TITLE"
+msgid "Skip unseen animations"
+msgstr "Пропуск невидимых анимаций"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.CULL_ANIM_BATCHES.EFFECT"
+msgid "Animations out of view aren't drawn."
+msgstr "Анимации вне поля зрения не отрисовываются."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FAST_SYMBOL_OVERRIDES.TITLE"
 msgid "Fewer animation uploads"
@@ -1094,6 +1222,18 @@ msgctxt "STRINGS.MOONO.TWEAKS.ROWS.BRAIN_RATE.DETAIL"
 msgid "Critters may act at slightly different moments than in the original."
 msgstr "Существа могут действовать в немного другие моменты, чем в оригинале."
 
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MORE_CRITTER_TURNS.TITLE"
+msgid "More responsive critters"
+msgstr "Более отзывчивые существа"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MORE_CRITTER_TURNS.EFFECT"
+msgid "Every critter gets a chance to act at least once every 15 game seconds, even with thousands of them."
+msgstr "Каждое существо может действовать хотя бы раз в 15 игровых секунд, даже если их тысячи."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.MORE_CRITTER_TURNS.DETAIL"
+msgid "Ranches may produce more than in the original. Uses more CPU the more critters there are, so the largest colonies may still wait longer."
+msgstr "Фермы могут давать больше, чем в оригинале. Чем больше существ, тем выше нагрузка на процессор, поэтому в самых больших колониях ждать иногда придется дольше."
+
 msgctxt "STRINGS.MOONO.TWEAKS.GROUPS.BUG_FIXES"
 msgid "Bug fixes"
 msgstr "Исправления ошибок"
@@ -1169,6 +1309,34 @@ msgstr "Освобождать прежнюю колонию при загруз
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_OLD_COLONY_MEMORY.EFFECT"
 msgid "Loading a save no longer keeps the colony before it in memory."
 msgstr "Загрузка сохранения больше не оставляет прежнюю колонию в памяти."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DESTROYED_ITEM_MEMORY.TITLE"
+msgid "Release what is gone"
+msgstr "Освобождать то, чего уже нет"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DESTROYED_ITEM_MEMORY.EFFECT"
+msgid "Items that were used up and critters that died no longer stay in memory."
+msgstr "Израсходованные предметы и погибшие существа больше не остаются в памяти."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DUPLICANT_ATLASES.TITLE"
+msgid "Duplicants without red boxes"
+msgstr "Дубликанты без красных прямоугольников"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_DUPLICANT_ATLASES.EFFECT"
+msgid "Duplicants wearing many outfit, hat or mod parts are drawn whole, not with red boxes."
+msgstr "Дубликанты с множеством деталей одежды, шляп или модов рисуются целиком, без красных прямоугольников."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_CRASH_BLAME.TITLE"
+msgid "Blame the mods that caused a crash"
+msgstr "Винить моды, вызвавшие вылет"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_CRASH_BLAME.EFFECT"
+msgid "After a crash, the game turns off only the mods that caused it."
+msgstr "После вылета игра отключает только моды, которые его вызвали."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.FIX_CRASH_BLAME.DETAIL"
+msgid "Mods that may have caused it are marked in orange and stay on. In the original, mods that had nothing to do with the crash were often turned off."
+msgstr "Моды, которые могли его вызвать, отмечаются оранжевым и остаются включёнными. В оригинале часто отключались моды, не связанные с вылетом."
 
 msgctxt "STRINGS.MOONO.LOADER.TITLE"
 msgid "Play with Moono?"
@@ -1342,13 +1510,33 @@ msgctxt "STRINGS.MOONO.START.GAME_FILES_UNREADABLE"
 msgid "Moono couldn't read files of Oxygen Not Included: access was denied. The game's folder:\n{0}\n\nDenied: {1}\n\nTheir permissions don't let Moono read them, or an antivirus blocks them. Check both, then start Moono again."
 msgstr "Moono не удалось прочитать файлы Oxygen Not Included: доступ запрещён. Папка игры:\n{0}\n\nЗапрещено: {1}\n\nИх разрешения не позволяют Moono их читать, или их блокирует антивирус. Проверьте и то и другое, затем снова запустите Moono."
 
+msgctxt "STRINGS.MOONO.START.GAME_FILE_DAMAGED"
+msgid "The game's file {1} looks damaged or modified, and Moono can't load it. The game's folder:\n{0}\n\nTo restore it, in your Steam Library right-click Oxygen Not Included → Properties → Installed Files → Verify integrity of game files. If you have the game from Epic, reinstall it. Then start Moono again."
+msgstr "Файл игры {1}, похоже, поврежден или изменен, и Moono не может его загрузить. Папка игры:\n{0}\n\nЧтобы восстановить его, в библиотеке Steam щелкните правой кнопкой по Oxygen Not Included → Свойства → Установленные файлы → Проверить целостность файлов игры. Если игра у вас из Epic, переустановите ее. Затем запустите Moono снова."
+
+msgctxt "STRINGS.MOONO.START.GAME_FILE_IN_USE"
+msgid "Moono couldn't read the game's file {1}: another program is using it. The game's folder:\n{0}\n\nSteam may be updating or verifying the game, or an antivirus may be scanning it. Wait until that is done, then start Moono again."
+msgstr "Moono не удалось прочитать файл игры {1}: его использует другая программа. Папка игры:\n{0}\n\nВозможно, Steam обновляет или проверяет игру, или ее сканирует антивирус. Дождитесь окончания, затем запустите Moono снова."
+
+msgctxt "STRINGS.MOONO.START.OWN_FILE_BLOCKED"
+msgid "Moono couldn't open one of its own files, although it is there:\n{0}\n\nYour antivirus or other security software most likely blocks it. Add Moono's folder to its exclusions:\n{1}\n\nThen start Moono again."
+msgstr "Moono не удалось открыть один из своих файлов, хотя он на месте:\n{0}\n\nСкорее всего, его блокирует антивирус или другая защитная программа. Добавьте папку Moono в её исключения:\n{1}\n\nЗатем снова запустите Moono."
+
+msgctxt "STRINGS.MOONO.START.OWN_FILE_DAMAGED"
+msgid "One of Moono's own files is damaged:\n{0}\n\nIt doesn't match the file Moono installed. This can happen when the computer stops while Moono installs an update. To repair it, delete this folder, then start the game again:\n{1}"
+msgstr "Один из файлов Moono повреждён:\n{0}\n\nОн не совпадает с файлом, который установил Moono. Так бывает, если компьютер выключается во время установки обновления Moono. Чтобы исправить это, удалите эту папку и снова запустите игру:\n{1}"
+
 msgctxt "STRINGS.MOONO.START.NO_GRAPHICS"
-msgid "Moono couldn't start the game's graphics. Each renderer failed:\n{0}\n\nCheck that your graphics driver is installed and working. After a driver update, restart the computer.\n\nThe log has more:\n{1}"
-msgstr "Moono не удалось запустить графику игры. Ни один рендерер не запустился:\n{0}\n\nПроверьте, что графический драйвер установлен и работает. После обновления драйвера перезагрузите компьютер.\n\nПодробнее в журнале:\n{1}"
+msgid "Moono startup failed with a graphics error. Each renderer failed:\n{0}\n\nCheck that your graphics driver is installed and working. After a driver update, restart the computer.\n\nThe log has more:\n{1}"
+msgstr "Moono не запустился из-за ошибки графики. Ни один рендерер не запустился:\n{0}\n\nПроверьте, что графический драйвер установлен и работает. После обновления драйвера перезагрузите компьютер.\n\nПодробнее в журнале:\n{1}"
 
 msgctxt "STRINGS.MOONO.START.SANDBOX_FAILED"
-msgid "Moono couldn't start the game in its sandbox:\n{0}\n\nTurn the sandbox off and start the game without it?\n\n(Yes: the game starts outside the sandbox, which stays off until you turn it on again in the Moono launcher. No: the game doesn't start.)"
-msgstr "Moono не удалось запустить игру в песочнице:\n{0}\n\nОтключить песочницу и запустить игру без неё?\n\n(Да: игра запустится вне песочницы, и песочница останется отключённой, пока вы снова не включите её в лаунчере Moono. Нет: игра не запустится.)"
+msgid "Moono couldn't start in sandbox:\n{0}\n\nTo play without the sandbox, turn it off in the Moono launcher."
+msgstr "Moono не удалось запуститься в песочнице:\n{0}\n\nЧтобы играть без песочницы, отключите её в лаунчере Moono."
+
+msgctxt "STRINGS.MOONO.START.SANDBOX_NO_ACCESS"
+msgid "Windows didn't let Moono change the permissions of {0}."
+msgstr "Windows не позволила Moono изменить разрешения {0}."
 
 msgctxt "STRINGS.MOONO.START.SANDBOX_LINK_OUTSIDE"
 msgid "The game couldn't open:\n{0}\n\nIt is a link to {1}, outside the game's folder. Moono's sandbox follows such a link only when it finds it as the game starts. Start the game again to have it followed."
@@ -1398,6 +1586,26 @@ msgctxt "STRINGS.MOONO.LAUNCHER.GAME_BUILD"
 msgid "Game build {0}"
 msgstr "Сборка игры {0}"
 
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH"
+msgid "Search"
+msgstr "Поиск"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLEAR_SEARCH"
+msgid "Clear search"
+msgstr "Очистить поиск"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_NONE"
+msgid "Nothing matches “{0}”."
+msgstr "По запросу «{0}» ничего не найдено."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_GO_TO"
+msgid "Go to"
+msgstr "Перейти"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_SHOW_ALL"
+msgid "Show all {0}"
+msgstr "Показать все: {0}"
+
 msgctxt "STRINGS.MOONO.LAUNCHER.COULDNT_SAVE"
 msgid "Couldn't save: {0}"
 msgstr "Не удалось сохранить: {0}"
@@ -1413,6 +1621,18 @@ msgstr "{0} и ещё {1}"
 msgctxt "STRINGS.MOONO.LAUNCHER.CLOSE"
 msgid "Close"
 msgstr "Закрыть"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MINIMIZE"
+msgid "Minimize"
+msgstr "Свернуть"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MAXIMIZE"
+msgid "Maximize"
+msgstr "Развернуть"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESTORE"
+msgid "Restore"
+msgstr "Свернуть в окно"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.CANCEL"
 msgid "Cancel"
@@ -1479,8 +1699,8 @@ msgid "Moono {0} is out"
 msgstr "Вышла Moono {0}"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.VERSION_CURRENT"
-msgid "{0} is up to date"
-msgstr "{0}: последняя версия"
+msgid "Up to date"
+msgstr "Последняя версия"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.CARD_BROKEN_ONE"
 msgid "1 mod broken on this game version"
@@ -1582,10 +1802,6 @@ msgctxt "STRINGS.MOONO.LAUNCHER.TURN_ALL_OFF"
 msgid "Turn all off"
 msgstr "Выключить все"
 
-msgctxt "STRINGS.MOONO.LAUNCHER.CHANGED"
-msgid "Changed"
-msgstr "Изменено"
-
 msgctxt "STRINGS.MOONO.LAUNCHER.NOT_AVAILABLE"
 msgid "Not available on this game version"
 msgstr "Недоступно в этой версии игры"
@@ -1618,9 +1834,113 @@ msgctxt "STRINGS.MOONO.LAUNCHER.CHECKED_RECENTLY"
 msgid "Checked a moment ago"
 msgstr "Проверено только что"
 
-msgctxt "STRINGS.MOONO.LAUNCHER.UPDATE_BEFORE_PLAY"
-msgid "Update before Play"
-msgstr "Обновлять перед игрой"
+msgctxt "STRINGS.MOONO.LAUNCHER.UPDATES"
+msgid "Updates"
+msgstr "Обновления"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_IN_GAME"
+msgid "In game"
+msgstr "В игре"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_BEFORE_PLAY"
+msgid "Before Play"
+msgstr "Перед игрой"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_MANUAL"
+msgid "Manual"
+msgstr "Вручную"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_IN_GAME_LINE"
+msgid "No change from the original game. Requires a game restart on mod updates."
+msgstr "Как в оригинальной игре. После обновления модов игру нужно перезапустить."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_BEFORE_PLAY_LINE"
+msgid "Moono updates mods before the game starts. No game restart on mod updates."
+msgstr "Moono обновляет моды до запуска игры. Перезапуск после обновления модов не нужен."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MODE_MANUAL_LINE"
+msgid "Disables all mod updates, for those who want fine control."
+msgstr "Отключает все обновления модов — для тех, кто хочет всё контролировать."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.FILTER_PAUSED"
+msgid "Paused"
+msgstr "На паузе"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_PAUSED"
+msgid "Paused"
+msgstr "На паузе"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSED_NEWER"
+msgid "Newer upload {0} waits"
+msgstr "Ждёт новая версия от {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSED_KEPT"
+msgid "Kept at {0}"
+msgstr "Оставлена версия от {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSE_UPDATES"
+msgid "Pause updates"
+msgstr "Приостановить обновления"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESUME_UPDATES"
+msgid "Resume updates"
+msgstr "Возобновить обновления"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSE_FOR"
+msgid "Pause updates for {0}"
+msgstr "Приостановить обновления {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESUME_FOR"
+msgid "Resume updates for {0}"
+msgstr "Возобновить обновления {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PAUSED_SAID"
+msgid "Updates paused for {0}"
+msgstr "Обновления {0} приостановлены"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESUMED_SAID"
+msgid "Updates resumed for {0}"
+msgstr "Обновления {0} возобновлены"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.UPDATE_NOW"
+msgid "Update now"
+msgstr "Обновить сейчас"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_IN_GAME_ONE"
+msgid "Switching to in-game updating: 1 mod has a newer upload and will update the next time the game opens. This is not reversible."
+msgstr "Переход на обновление в игре: у 1 мода есть новая версия, он обновится при следующем запуске игры. Это нельзя отменить."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_IN_GAME_MANY"
+msgid "Switching to in-game updating: {0} mods have newer uploads and will update the next time the game opens. This is not reversible."
+msgstr "Переход на обновление в игре: у {0} модов есть новые версии, они обновятся при следующем запуске игры. Это нельзя отменить."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_BEFORE_PLAY_ONE"
+msgid "Switching to updating before Play: 1 mod has a newer upload and will update before the game starts. This is not reversible."
+msgstr "Переход на обновление перед игрой: у 1 мода есть новая версия, он обновится до запуска игры. Это нельзя отменить."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.LEAVE_MANUAL_BEFORE_PLAY_MANY"
+msgid "Switching to updating before Play: {0} mods have newer uploads and will update before the game starts. This is not reversible."
+msgstr "Переход на обновление перед игрой: у {0} модов есть новые версии, они обновятся до запуска игры. Это нельзя отменить."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SWITCH"
+msgid "Switch"
+msgstr "Переключить"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.STAY_MANUAL"
+msgid "Stay in Manual"
+msgstr "Остаться на «Вручную»"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MANUAL_WAITING_ONE"
+msgid "1 of your mods has a newer upload."
+msgstr "У 1 из ваших модов есть новая версия."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MANUAL_WAITING_MANY"
+msgid "{0} of your mods have newer uploads."
+msgstr "У {0} ваших модов есть новые версии."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REVIEW_UPDATES"
+msgid "Review updates"
+msgstr "Посмотреть обновления"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_MODS"
 msgid "Search {0} mods"
@@ -1653,10 +1973,6 @@ msgstr "Вкл."
 msgctxt "STRINGS.MOONO.LAUNCHER.COLUMN_MOD"
 msgid "Mod"
 msgstr "Мод"
-
-msgctxt "STRINGS.MOONO.LAUNCHER.COLUMN_STATUS"
-msgid "Status"
-msgstr "Состояние"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.SORT"
 msgid "Sort: {0}"
@@ -1786,10 +2102,6 @@ msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_UPDATE_AVAILABLE"
 msgid "Update available"
 msgstr "Есть обновление"
 
-msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_LOCAL"
-msgid "Local"
-msgstr "Локальный"
-
 msgctxt "STRINGS.MOONO.LAUNCHER.STATUS_UPDATED_WHEN"
 msgid "Updated {0}"
 msgstr "Обновлён: {0}"
@@ -1797,6 +2109,70 @@ msgstr "Обновлён: {0}"
 msgctxt "STRINGS.MOONO.LAUNCHER.OPEN_FOLDER"
 msgid "Open folder"
 msgstr "Открыть папку"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOD_SETTINGS"
+msgid "Settings"
+msgstr "Настройки"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOD_SETTINGS_TITLE"
+msgid "{0} settings"
+msgstr "Настройки: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SEARCH_SETTINGS"
+msgid "Search settings"
+msgstr "Поиск настроек"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_NO_MATCH"
+msgid "No settings match."
+msgstr "Подходящих настроек нет."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_MORE_IN_GAME"
+msgid "This mod has more settings in the game."
+msgstr "Другие настройки этого мода доступны в игре."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_SAVED"
+msgid "Settings saved"
+msgstr "Настройки сохранены"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_UNREADABLE"
+msgid "Couldn't read the settings: {0}"
+msgstr "Не удалось прочитать настройки: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SETTINGS_GAME_RUNNING"
+msgid "The game is running. Close it to change mod settings here."
+msgstr "Игра запущена. Закройте её, чтобы менять настройки модов здесь."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RESET_TO_DEFAULTS"
+msgid "Reset to defaults"
+msgstr "Сбросить настройки"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SAVE"
+msgid "Save"
+msgstr "Сохранить"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SET_BY_MOD"
+msgid "Mod default"
+msgstr "По умолчанию"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.ON"
+msgid "On"
+msgstr "Вкл."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.OFF"
+msgid "Off"
+msgstr "Выкл."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NUMBER_RANGE"
+msgid "{0} to {1}"
+msgstr "От {0} до {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NOT_A_NUMBER"
+msgid "Not a number"
+msgstr "Это не число"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NOT_WHOLE_NUMBER"
+msgid "Not a whole number"
+msgstr "Это не целое число"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.WORKSHOP_PAGE"
 msgid "Workshop page"
@@ -2070,6 +2446,10 @@ msgctxt "STRINGS.MOONO.LAUNCHER.NONE_YET"
 msgid "None yet."
 msgstr "Пока нет."
 
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_KEPT_COPY_Q"
+msgid "Delete {0}?"
+msgstr "Удалить {0}?"
+
 msgctxt "STRINGS.MOONO.LAUNCHER.REMOVE"
 msgid "Remove"
 msgstr "Убрать"
@@ -2230,6 +2610,10 @@ msgctxt "STRINGS.MOONO.LAUNCHER.LOAD_TITLE"
 msgid "Load a colony"
 msgstr "Загрузить колонию"
 
+msgctxt "STRINGS.MOONO.LAUNCHER.NO_COLONY_NAMED"
+msgid "No colony is named like “{0}”."
+msgstr "Нет колоний с названием, похожим на «{0}»."
+
 msgctxt "STRINGS.MOONO.LAUNCHER.COLONIES_SHOWN"
 msgid "{0} of {1} colonies"
 msgstr "Колоний: {0} из {1}"
@@ -2344,6 +2728,30 @@ msgstr "Страница релиза"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.COPY_LINK"
 msgid "Copy download link"
+msgstr "Копировать ссылку"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.COPY"
+msgid "Copy"
+msgstr "Копировать"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CUT"
+msgid "Cut"
+msgstr "Вырезать"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.PASTE"
+msgid "Paste"
+msgstr "Вставить"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.UNDO"
+msgid "Undo"
+msgstr "Отменить"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SELECT_ALL"
+msgid "Select all"
+msgstr "Выделить всё"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.COPY_ADDRESS"
+msgid "Copy link"
 msgstr "Копировать ссылку"
 
 msgctxt "STRINGS.MOONO.LAUNCHER.LINK_COPIED"
@@ -2551,8 +2959,8 @@ msgid "Experimental. The camera moves apart from the game's frame rate, so it co
 msgstr "Экспериментально. Камера движется независимо от частоты кадров игры и неизменно ощущается плавной."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.SMOOTH_CAMERA.DETAIL"
-msgid "Uses more video memory. Uses Vulkan. On Windows, enable Direct3D presentation. Applies from the next start. FPS counters such as Steam's show the display's rate, not the game's."
-msgstr "Использует больше видеопамяти. Использует Vulkan. В Windows включите вывод через Direct3D. Вступает в силу после перезапуска. Счётчики FPS, например в Steam, показывают частоту дисплея, а не игры."
+msgid "Uses more video memory. Uses Vulkan. On Windows, enable Direct3D presentation. Needs a restart. FPS counters such as Steam's show the display's rate, not the game's."
+msgstr "Использует больше видеопамяти. Использует Vulkan. В Windows включите вывод через Direct3D. Нужен перезапуск. Счётчики FPS, например в Steam, показывают частоту дисплея, а не игры."
 
 msgctxt "STRINGS.MOONO.TWEAKS.UI.NOT_THIS_RENDERER"
 msgid "NOT WITH THIS RENDERER"
@@ -2579,8 +2987,8 @@ msgid "How far past the screen's edge to draw, so fast pans stay sharp."
 msgstr "Насколько далеко за краем экрана рисовать, чтобы при быстрой прокрутке картинка оставалась чёткой."
 
 msgctxt "STRINGS.MOONO.TWEAKS.ROWS.SMOOTH_CAMERA_MARGIN.DETAIL"
-msgid "Normal draws 1.2 times the screen and adds about 1 ms per game frame; Wide draws 1.4 times and a bit more. With Normal, fast pans may show blurry edges; Off blurs them most. Applies from the next start."
-msgstr "«Обычный» рисует 1,2 экрана и добавляет около 1 мс на кадр игры; «Широкий» рисует 1,4 экрана и чуть больше. С «обычным» при быстрой прокрутке края могут быть размытыми; «Выкл.» размывает сильнее всего. Вступает в силу после перезапуска."
+msgid "Normal draws 1.2 times the screen and adds about 1 ms per game frame; Wide draws 1.4 times and a bit more. With Normal, fast pans may show blurry edges; Off blurs them most. Needs a restart."
+msgstr "«Обычный» рисует 1,2 экрана и добавляет около 1 мс на кадр игры; «Широкий» рисует 1,4 экрана и чуть больше. С «обычным» при быстрой прокрутке края могут быть размытыми; «Выкл.» размывает сильнее всего. Нужен перезапуск."
 
 msgctxt "STRINGS.MOONO.TWEAKS.CHOICES.SMOOTH_CAMERA_MARGIN.OFF"
 msgid "off"
@@ -2602,6 +3010,374 @@ msgctxt "STRINGS.MOONO.TWEAKS.UI.NEEDS_ROW_TIP"
 msgid "Needs {0}."
 msgstr "Нужна опция «{0}»."
 
+msgctxt "STRINGS.MOONO.TWEAKS.UI.NEEDS_CHOICE"
+msgid "NEEDS {0}: {1}"
+msgstr "НУЖНА ОПЦИЯ «{0}»: {1}"
+
+msgctxt "STRINGS.MOONO.TWEAKS.UI.NEEDS_CHOICE_TIP"
+msgid "Needs {0} set to {1}."
+msgstr "Нужна опция «{0}»: {1}."
+
 msgctxt "STRINGS.MOONO.LAUNCHER.NEEDS_ROW"
 msgid "Needs {0}"
 msgstr "Нужна опция «{0}»"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NEEDS_CHOICE"
+msgid "Needs {0} set to {1}"
+msgstr "Нужна опция «{0}»: {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_FOLDER"
+msgid "Game data folder"
+msgstr "Папка данных игры"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_DEFAULT"
+msgid "Default"
+msgstr "По умолчанию"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_LOCAL"
+msgid "Local app data"
+msgstr "Локальные данные"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_CUSTOM"
+msgid "Custom…"
+msgstr "Своя…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_NOTE"
+msgid "This disables Steam Cloud for saves."
+msgstr "Это отключает Steam Cloud для сохранений."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_MISSING"
+msgid "This folder isn't there. Connect its drive, or choose another folder."
+msgstr "Этой папки нет. Подключите её диск или выберите другую папку."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_NOW_IN"
+msgid "Now in: {0}"
+msgstr "Сейчас: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_CHOSEN"
+msgid "Chosen: {0}"
+msgstr "Выбрана: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_UNREADABLE"
+msgid "Moono can't read its record of the game data folder, {0} ({1}), so the game doesn't start. Choose the folder your game data is in and press Use this folder."
+msgstr "Moono не может прочитать свою запись о папке данных игры, {0} ({1}), поэтому игра не запускается. Выберите папку, где лежат данные игры, и нажмите «Использовать эту папку»."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_PLAY_UNREADABLE"
+msgid "Choose the game data folder first: Moono can't read its record."
+msgstr "Сначала выберите папку данных игры: Moono не может прочитать её запись."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_PLAY_MISSING"
+msgid "The game data folder isn't there. Connect its drive, or choose another folder."
+msgstr "Папки данных игры нет. Подключите её диск или выберите другую папку."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.KEPT_FROM"
+msgid "From {0}"
+msgstr "Из {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_FOLDER"
+msgid "Replaced game files · {0}"
+msgstr "Заменённые файлы игры · {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_FROM"
+msgid "Replaced in {0}"
+msgstr "Заменены в {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_REPLACED_Q"
+msgid "Delete the replaced game files?"
+msgstr "Удалить заменённые файлы игры?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CANT_UNDO"
+msgid "This can't be undone."
+msgstr "Это нельзя отменить."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_OLD_FOLDER"
+msgid "Delete old folder"
+msgstr "Удалить старую папку"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.ONEDRIVE_KEPT"
+msgid "The old folder is in OneDrive, which keeps syncing it until you delete it."
+msgstr "Старая папка находится в OneDrive, который будет синхронизировать её, пока вы её не удалите."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_FOLDER_ALT"
+msgid "Use this folder switches to it as it is, without moving your current files."
+msgstr "«Использовать эту папку» переключает на неё как есть, не перемещая ваши текущие файлы."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_LINE"
+msgid "Move files adds your current game data to it: {0} files, {1}."
+msgstr "«Переместить файлы» добавит в неё ваши текущие данные игры: файлов: {0}, {1}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_REPLACED"
+msgid "{0} files in {1} will be replaced by your current ones (kept in {2})."
+msgstr "Файлы в {1} ({0} шт.) будут заменены вашими текущими (сохранены в {2})."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_REPLACED_ONE"
+msgid "1 file in {0} will be replaced by your current one (kept in {1})."
+msgstr "1 файл в {0} будет заменён вашим текущим (сохранён в {1})."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_SAME"
+msgid "{0} files there are the same as yours and are skipped."
+msgstr "Файлы там ({0} шт.) совпадают с вашими и пропускаются."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MERGE_SAME_ONE"
+msgid "1 file there is the same as yours and is skipped."
+msgstr "1 файл там совпадает с вашим и пропускается."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.SWITCH_Q"
+msgid "{0} isn't there. Switch to {1}?"
+msgstr "{0} нет. Переключиться на {1}?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_Q"
+msgid "Use {0} for the game data?"
+msgstr "Использовать {0} для данных игры?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_UNREADABLE_LINE"
+msgid "The damaged record is kept as data-folder.json.unreadable."
+msgstr "Повреждённая запись сохранена как data-folder.json.unreadable."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_HEADING"
+msgid "A game data folder move was cut short"
+msgstr "Перемещение папки данных игры было прервано"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_UNDONE"
+msgid "It was undone. Your game data stays in {0}."
+msgstr "Оно отменено. Данные игры остаются в {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_REPLACED_LEFT"
+msgid "Some files couldn't be put back. They are kept in {0}."
+msgstr "Некоторые файлы не удалось вернуть. Они сохранены в {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_FINISHED"
+msgid "It was finished. Your game data is now in {0}."
+msgstr "Оно завершено. Данные игры теперь в {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.RECOVERED_UNREADABLE"
+msgid "Its record couldn't be read, so nothing was undone. Check the game data folder on the System page. The record is kept as {0}."
+msgstr "Его запись не удалось прочитать, поэтому ничего не отменено. Проверьте папку данных игры на странице «Система». Запись сохранена как {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_AT"
+msgid "{0} files that were there are kept in {1}."
+msgstr "Файлы, которые там были ({0} шт.), сохранены в {1}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.REPLACED_AT_ONE"
+msgid "1 file that was there is kept in {0}."
+msgstr "1 файл, который там был, сохранён в {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_SETTING_ASIDE"
+msgid "Setting the replaced files aside…"
+msgstr "Заменяемые файлы откладываются…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FILES"
+msgid "Move files"
+msgstr "Переместить файлы"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.KEPT_FOLDER"
+msgid "Old game data folder · {0}"
+msgstr "Старая папка данных · {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE"
+msgid "Delete"
+msgstr "Удалить"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_NAMED"
+msgid "Delete {0}"
+msgstr "Удалить {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DELETE_KEPT_Q"
+msgid "Delete the old game data folder?"
+msgstr "Удалить старую папку данных?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.COULDNT_DELETE"
+msgid "Couldn't delete: {0}"
+msgstr "Не удалось удалить: {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.DATA_GAME_RUNNING"
+msgid "The game is running. Close it to move its data."
+msgstr "Игра запущена. Закройте её, чтобы переместить её данные."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.WAIT_FOR_UPDATES"
+msgid "Wait for the mod updates to finish first."
+msgstr "Сначала дождитесь окончания обновлений модов."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_CHECKING"
+msgid "Checking the folders…"
+msgstr "Проверка папок…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_Q"
+msgid "Move the game data to {0}?"
+msgstr "Переместить данные игры в {0}?"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.HAS_DATA"
+msgid "{0} already holds game data"
+msgstr "В {0} уже есть данные игры"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_FOLDER"
+msgid "Use this folder"
+msgstr "Использовать эту папку"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.USE_FOLDER_LINE"
+msgid "The game will use it as it is. Nothing is copied or merged."
+msgstr "Игра будет использовать её как есть. Ничего не копируется и не объединяется."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_SIZE"
+msgid "{0} files, {1}."
+msgstr "Файлов: {0}, {1}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_ONE"
+msgid "1 Steam Cloud colony becomes a local save. Steam will remove its cloud copy."
+msgstr "1 колония из Steam Cloud станет локальным сохранением. Steam удалит её копию в облаке."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_MANY"
+msgid "{0} Steam Cloud colonies become local saves. Steam will remove their cloud copies."
+msgstr "Колонии из Steam Cloud ({0}) станут локальными сохранениями. Steam удалит их копии в облаке."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.ONLINE_ONLY"
+msgid "Files stored only online will be downloaded."
+msgstr "Файлы, хранящиеся только в сети, будут скачаны."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.OLD_KEPT"
+msgid "The old folder is kept until you delete it."
+msgstr "Старая папка сохранится, пока вы её не удалите."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVING"
+msgid "Moving the game data…"
+msgstr "Перемещение данных игры…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_PROGRESS"
+msgid "Copying {0} of {1}"
+msgstr "Скопировано {0} из {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_VERIFYING"
+msgid "Checking the copy…"
+msgstr "Проверка копии…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_CONVERTING"
+msgid "Making the cloud colonies local…"
+msgstr "Колонии из облака становятся локальными…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_UNDOING"
+msgid "Undoing the move…"
+msgstr "Отмена перемещения…"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_DONE"
+msgid "The game data is now in {0}"
+msgstr "Данные игры теперь в {0}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_DONE_ONE"
+msgid "1 Steam Cloud colony is now a local save."
+msgstr "1 колония из Steam Cloud теперь локальное сохранение."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.CLOUD_DONE_MANY"
+msgid "{0} Steam Cloud colonies are now local saves."
+msgstr "Колонии из Steam Cloud ({0}) теперь локальные сохранения."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.OLD_KEPT_AT"
+msgid "The old folder is kept as {0}. Delete it on the System page when you no longer need it."
+msgstr "Старая папка сохранена как {0}. Удалите её на странице «Система», когда она станет не нужна."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FAILED_HEADING"
+msgid "Couldn't move the game data"
+msgstr "Не удалось переместить данные игры"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.NOTHING_CHANGED"
+msgid "Nothing was changed."
+msgstr "Ничего не изменено."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_CANCELED"
+msgid "The move was canceled."
+msgstr "Перемещение отменено."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_SAME"
+msgid "The game data is already in {0}."
+msgstr "Данные игры уже в {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_INSIDE"
+msgid "{0} is inside the current game data folder."
+msgstr "{0} находится внутри текущей папки данных."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_HOLDS"
+msgid "{0} holds the current game data folder."
+msgstr "{0} содержит текущую папку данных."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FORBIDDEN"
+msgid "{0} can't hold the game data: it's Moono's or the game's folder ({1})."
+msgstr "{0} не может хранить данные игры: это папка Moono или игры ({1})."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_LINK"
+msgid "{0} is a link or junction. Choose another folder."
+msgstr "{0} — ссылка или точка соединения. Выберите другую папку."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_HAS_LINK"
+msgid "{0} is a link or junction. Move it by hand first."
+msgstr "{0} — ссылка или точка соединения. Сначала переместите её вручную."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NOT_EMPTY"
+msgid "{0} isn't empty."
+msgstr "{0} не пуста."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NO_DRIVE"
+msgid "{0} can't be reached."
+msgstr "{0} недоступна."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NOT_WRITABLE"
+msgid "Moono can't write to {0}: {1}"
+msgstr "Moono не может записывать в {0}: {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NO_PERMISSIONS"
+msgid "{0} is on a drive with the {1} file system, which the sandbox can't use. Choose an NTFS drive."
+msgstr "{0} находится на диске с файловой системой {1}, которую песочница не может использовать. Выберите диск NTFS."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_TOO_LONG"
+msgid "{0} is too long a path for the game's files. Choose a shorter one."
+msgstr "{0} — слишком длинный путь для файлов игры. Выберите путь короче."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_NO_SPACE"
+msgid "{0} needs {1} free, and its drive has {2}."
+msgstr "Для {0} нужно {1} свободного места, а на диске {2}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_LOCKED"
+msgid "{0} is in use by another program. Close it and try again."
+msgstr "{0} занят другой программой. Закройте её и попробуйте снова."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_DISK_FULL"
+msgid "The drive filled up while copying {0}."
+msgstr "Диск заполнился при копировании {0}."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_ONLINE"
+msgid "{0} is stored online only and couldn't be downloaded. Start OneDrive (or your cloud app) and try again."
+msgstr "{0} хранится только в сети, и скачать его не удалось. Запустите OneDrive (или ваше облачное приложение) и попробуйте снова."
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_FAILED"
+msgid "Couldn't copy {0}: {1}"
+msgstr "Не удалось скопировать {0}: {1}"
+
+msgctxt "STRINGS.MOONO.LAUNCHER.MOVE_VERIFY"
+msgid "The copy of {0} doesn't match the original."
+msgstr "Копия {0} не совпадает с оригиналом."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_MISSING"
+msgid "The game data folder {0} isn't there. Connect its drive, or choose another folder on the Moono launcher's System page."
+msgstr "Папки данных игры {0} нет. Подключите её диск или выберите другую папку на странице «Система» лаунчера Moono."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_UNREADABLE"
+msgid "Moono can't read its record of the game data folder, {0} ({1}), so it doesn't know where your saves are. Choose the game data folder on the Moono launcher's System page."
+msgstr "Moono не может прочитать свою запись о папке данных игры, {0} ({1}), поэтому не знает, где ваши сохранения. Выберите папку данных игры на странице «Система» лаунчера Moono."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_OLD_VERSION"
+msgid "Moono {0} is older than the game data folder setting and would not use {1}. Moono {2} plays instead. Set the game data folder back to Default to use {0}."
+msgstr "Moono {0} старше настройки папки данных игры и не будет использовать {1}. Вместо неё запускается Moono {2}. Чтобы использовать {0}, верните папку данных игры на «По умолчанию»."
+
+msgctxt "STRINGS.MOONO.START.DATA_FOLDER_NO_VERSION"
+msgid "Moono {0}, the version for this game update, is older than the game data folder setting and would not use {1}, so the game doesn't start. Switch the game back to its current update in Steam, set the game data folder back to Default on the Moono launcher's System page, then switch again."
+msgstr "Moono {0}, версия для этого обновления игры, старше настройки папки данных игры и не будет использовать {1}, поэтому игра не запускается. Верните игру на текущее обновление в Steam, верните папку данных игры на «По умолчанию» на странице «Система» лаунчера Moono, затем переключитесь снова."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DARK_TITLE_BAR.TITLE"
+msgid "Dark title bar"
+msgstr "Тёмный заголовок окна"
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DARK_TITLE_BAR.EFFECT"
+msgid "The game window's title bar matches the game's dark colors."
+msgstr "Заголовок окна игры в тон тёмным цветам игры."
+
+msgctxt "STRINGS.MOONO.TWEAKS.ROWS.DARK_TITLE_BAR.DETAIL"
+msgid "Windows only, when the game is in a window. Off: Windows' own title bar, as in the original."
+msgstr "Только в Windows, когда игра в окне. Выкл.: обычный заголовок Windows, как в оригинале."

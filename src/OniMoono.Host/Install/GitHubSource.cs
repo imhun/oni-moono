@@ -35,6 +35,9 @@ namespace OniMoono.Host.Install
         DiskFull,
         /// The request was refused: not newer, for another game build, a bad version name.
         Refused,
+        /// The version predates the launcher's game data folder, which isn't the default
+        /// (DataFolderGate): it would use the default folder.
+        DataFolder,
         /// Canceled by the player.
         Canceled,
         /// Anything else.
@@ -298,14 +301,14 @@ namespace OniMoono.Host.Install
             WriteState(state);
         }
 
-        /// The releases' moono-release.json this install read before: version and minimumSupportedBuild.
-        public static IReadOnlyList<(string Version, long MinimumSupportedBuild)> CachedReleases(VersionedInstall install, string platform)
+        /// The releases' moono-release.json this install read before.
+        public static IReadOnlyList<ReleaseFile> CachedReleases(VersionedInstall install, string platform)
         {
-            var found = new List<(string, long)>();
+            var found = new List<ReleaseFile>();
             if (ReadState(install)["releases"] is not JsonObject releases) return found;
             foreach (var (version, value) in releases)
             {
-                try { if (value is JsonValue v && v.TryGetValue<string>(out var text)) found.Add((version, ParseRelease(Encoding.UTF8.GetBytes(text), version, platform).MinimumSupportedBuild)); }
+                try { if (value is JsonValue v && v.TryGetValue<string>(out var text)) found.Add(ParseRelease(Encoding.UTF8.GetBytes(text), version, platform)); }
                 catch (UpdateException) { }
             }
             return found;
@@ -383,9 +386,9 @@ namespace OniMoono.Host.Install
                 if (fetch.Count > 0) Fetch(release, fetch, incoming, cancel);
                 Begin("installing", 0);
                 // What choosing among installed versions reads, beside the player.
-                File.WriteAllBytes(Path.Combine(incoming, PlayerFiles.ModInfoFile), ModInfoFor(release));
-                File.WriteAllBytes(Path.Combine(incoming, PlayerFiles.MarkerFile), MarkerFor(release, platform));
-                File.WriteAllBytes(Path.Combine(incoming, PlayerFiles.SavedManifestFile), manifest);
+                PlayerFiles.WriteFlushed(Path.Combine(incoming, PlayerFiles.ModInfoFile), ModInfoFor(release));
+                PlayerFiles.WriteFlushed(Path.Combine(incoming, PlayerFiles.MarkerFile), MarkerFor(release, platform));
+                PlayerFiles.WriteFlushed(Path.Combine(incoming, PlayerFiles.SavedManifestFile), manifest);
                 Directory.Move(incoming, target);
                 incoming = "";
                 log($"github: version {release.Version} installed in {target}");
@@ -460,6 +463,7 @@ namespace OniMoono.Host.Install
                     counted?.Invoke(k);
                 }
                 got = Convert.ToHexStringLower(sha.GetHashAndReset());
+                output.Flush(flushToDisk: true); // on the disk before the folder moves (PlayerFiles.WriteFlushed)
             }
             if (got != n.Hash) throw new UpdateException(UpdateFailure.Damaged, $"{n.Path} doesn't match the manifest");
             if (!OperatingSystem.IsWindows() && PlayerFiles.IsExecutable(to))

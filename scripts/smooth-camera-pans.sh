@@ -23,9 +23,28 @@
 # pan, a pan started paused, zooming during a pan, switching asteroids, the camera's Home key, the
 # pause menu opened and closed with a key held, last the window losing the focus with a key held); the
 # summary then has a row per case.
+# FLY=X,Y,SIZE: the camera flies there before the pans (the --input fly), to pan over a place of the
+# colony (lights, say) in place of where the save left it. KEYS=ad: the cycle is A and D alone, each
+# held 0.5 s, without the pointer's clicks and drags, so the view stays around there.
+# OVERLAY=KEY: the overlay that key opens (F6 liquid, F7 gas, F9 germs, shift+F2 automation, shift+F3
+# conveyor) before the pans.
+# POINTER=0: the display thread reads the system's pointer, as a player's does. By default, in the
+# sandbox, it reads the pointer and buttons the launcher's window took from the posted messages
+# (ONI_TEST_CAMERA_POINTER), so it follows a posted drag between game frames as it follows a real
+# one; with the system's, which never moves or presses, it saw no drag at all.
+# A loaded machine's uneven timing (the test hooks' TestCameraLoad; each SEED:MIN-MAX[:SPIKE%[:SMIN-SMAX[:FROM[:HITCH%:HMIN-HMAX]]]]
+# in ms, seeded so a run repeats): JITTER= each game frame lasts a time drawn from it (e.g.
+# 7:45-85:3:150-300:640, with FPS=0: 12 to 22 fps and a spike of 150-300 ms in 3 % of frames;
+# with FPS=60, 21:0-0:3:30-80:700:0.2:150-250: 60 fps with a 30-80 ms frame in 3 % of frames and a
+# 150-250 ms hitch in 0.2 %);
+# HANDOVER_DELAY= each picture reaches the launcher that much after its pose was read (e.g.
+# 7:0-25:5:40-120); INPUT_DELAY= the launcher's window thread takes a key, button or wheel event that late (e.g.
+# 7:0-30:5:50-150). BURN=N: N busy loops at normal priority (separate PowerShell jobs of this run)
+# during the cycle, a real CPU load.
 # FPS=0: no cap (the game's own pacing, vsync by default). SMOOTH=off: the smooth camera off, for
-# a comparison (the summary then has the frame rate only).
-#   SAVE=NAME [FPS=15] [SMOOTH=off] [VIDEO=1] [NOSANDBOX=1 | RAW=1] [STALLS=1] [CASES=1] scripts/smooth-camera-pans.sh
+# a comparison (the summary then has the frame rate only). MARGIN=off|normal|wide: the smooth
+# camera's margin (--smooth-camera-margin; normal by default).
+#   SAVE=NAME [FPS=15] [SMOOTH=off] [VIDEO=1] [POINTER=0] [FLY=X,Y,SIZE] [OVERLAY=KEY] [NOSANDBOX=1 | RAW=1] [STALLS=1] [CASES=1] [JITTER=SPEC] [HANDOVER_DELAY=SPEC] [INPUT_DELAY=SPEC] [BURN=N] [MARGIN=off|normal|wide] scripts/smooth-camera-pans.sh
 #   scripts/smooth-camera-pans.sh --summary Player.log...   (the summary of earlier runs)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -99,7 +118,7 @@ if [ "${1:-}" = --summary ]; then shift; summary "$@"; exit; fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$root/scripts/env.sh"
 source "$root/scripts/runq-submit.sh"
-runq_self_submit --kind windows --label "smooth-camera-pans" --env SAVE --env FPS --env SMOOTH --env VIDEO --env NOSANDBOX --env RAW --env STALLS --env CASES -- "$root/scripts/smooth-camera-pans.sh" "$@"
+runq_self_submit --kind windows --label "smooth-camera-pans" --env SAVE --env FPS --env SMOOTH --env VIDEO --env NOSANDBOX --env RAW --env STALLS --env CASES --env FLY --env KEYS --env POINTER --env OVERLAY --env JITTER --env HANDOVER_DELAY --env INPUT_DELAY --env BURN --env MARGIN -- "$root/scripts/smooth-camera-pans.sh" "$@"
 [ -f "$root/out/win/host/OniMoono.exe" ] || { echo "no out/win/host (scripts/build-windows.sh)"; exit 1; }
 cd /mnt/c
 win_temp="$(win_echo TEMP)"
@@ -123,7 +142,7 @@ rm -f "$stage/camera-trace.txt"
 export ONI_HOST_NO_DIALOG=1 ONI_MOONO_CRASH_UPLOAD=off ONI_MOONO_SANDBOX_NO_OPEN=1 ONI_TEST_CAMERA_TRACE="$stage_win\\camera-trace.txt"
 export WSLENV="${WSLENV:+$WSLENV:}ONI_HOST_NO_DIALOG:ONI_MOONO_CRASH_UPLOAD:ONI_MOONO_SANDBOX_NO_OPEN:ONI_TEST_CAMERA_TRACE"
 cat > "$out/pans.ps1" <<'PS'
-param([string]$RunHome, [string]$Video, [string]$Scripted, [string]$Cases)
+param([string]$RunHome, [string]$Video, [string]$Scripted, [string]$Cases, [string]$KeySet, [int]$Burn)
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class W {
@@ -156,12 +175,23 @@ $log = Join-Path $RunHome "AppData\LocalLow\Klei\Oxygen Not Included\Player.log"
 $deadline = (Get-Date).AddSeconds(600)
 while ((Get-Date) -lt $deadline) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "input f650 gc" -Quiet)) { break }; Start-Sleep -Milliseconds 500 }
 "$(Now) unpaused"
+# BURN=N: busy loops of this run's own (PowerShell jobs, normal priority), stopped at the end.
+$burners = @()
+for ($b = 0; $b -lt $Burn; $b++) { $burners += Start-Job -ScriptBlock { $x = 0; while ($true) { $x++ } } }
+if ($Burn) { "$(Now) burn $Burn" }
 $r = New-Object W+RECT; [void][W]::GetWindowRect($target, [ref]$r)
 $cx = [int](($r.R - $r.L) / 2); $cy = [int](($r.B - $r.T) / 2)
 $pos = [IntPtr](($cy -shl 16) -bor ($cx -band 0xFFFF))
 [void][W]::PostMessageW($target, 0x200, [IntPtr]0, $pos); Start-Sleep -Milliseconds 300
 [void][W]::PostMessageW($target, 0x201, [IntPtr]1, $pos); Start-Sleep -Milliseconds 80
 [void][W]::PostMessageW($target, 0x202, [IntPtr]0, $pos); "$(Now) click"; Start-Sleep -Milliseconds 500
+# The click gives the game the focus (its keys pan only then) and selects what is under it (a click
+# on the world always selects a building or a cell). An Escape takes the selection off for the
+# cases, so the pause menu case's first Escape opens the menu (RootMenu.OnKeyDown).
+if ($Cases) {
+  [void][W]::PostMessageW($target, 0x100, [IntPtr]0x1B, [IntPtr](1 -bor (0x01 -shl 16))); Start-Sleep -Milliseconds 60
+  [void][W]::PostMessageW($target, 0x101, [IntPtr]0x1B, [IntPtr]([int64]1 -bor (0x01 -shl 16) -bor (1 -shl 30) -bor ([int64]1 -shl 31))); "$(Now) deselect"; Start-Sleep -Milliseconds 500
+}
 $ffJob = $null
 if ($Video) {
   $vw = [int](($r.R - $r.L) / 2) * 2; $vh = [int](($r.B - $r.T) / 2) * 2
@@ -170,6 +200,7 @@ if ($Video) {
   $ffJob = Start-Job -ScriptBlock { param($a) Start-Sleep -Seconds 9; & "E:\oni-tools\ffmpeg\ffmpeg.exe" @a 2>&1 } -ArgumentList (,$ffArgs)
 }
 $keys = @(@(0x57,0x11,'w'), @(0x41,0x1E,'a'), @(0x53,0x1F,'s'), @(0x44,0x20,'d'))
+if ($KeySet -eq 'ad') { $keys = @(@(0x41,0x1E,'a'), @(0x44,0x20,'d')) }
 if ($Cases) {
   # Odd cases, each named in pans.log ("case NAME" .. "case end"), 2 s apart.
   function Down($k) { [void][W]::PostMessageW($target, 0x100, [IntPtr]$k[0], [IntPtr](1 -bor ($k[1] -shl 16))) }
@@ -201,6 +232,16 @@ if ($Cases) {
   Case 'steady'; Down $a; Hold $a 3000; Up $a; CaseEnd
   # Losing the focus (WM_KILLFOCUS, as an alt-tab sends; the window never had it, and keys posted after
   # it no longer move the view, so it comes last).
+  # Shortcuts on pan keys with a modifier the pan's binding lacks (Shift+D: the Disconnect tool; Alt+S
+  # twice: the HUD off and on): the camera must not move, in either order of the two keys' ups.
+  $shift = @(0x10,0x2A,'shift'); $alt = @(0x12,0x38,'alt')
+  function SysDown($k) { [void][W]::PostMessageW($target, 0x104, [IntPtr]$k[0], [IntPtr](1 -bor ($k[1] -shl 16) -bor (1 -shl 29))) }
+  function SysUp($k) { [void][W]::PostMessageW($target, 0x105, [IntPtr]$k[0], [IntPtr]([int64]1 -bor ($k[1] -shl 16) -bor (1 -shl 29) -bor (1 -shl 30) -bor ([int64]1 -shl 31))) }
+  Case 'shortcut'; Down $shift; Start-Sleep -Milliseconds 80; Down $d; Hold $d 600; Up $d; Start-Sleep -Milliseconds 80; Up $shift
+  Start-Sleep -Milliseconds 500; Down $shift; Start-Sleep -Milliseconds 80; Down $d; Hold $d 400; Up $shift; Hold $d 400; Up $d
+  Start-Sleep -Milliseconds 500; SysDown $alt; Start-Sleep -Milliseconds 80; SysDown $s; Start-Sleep -Milliseconds 300; SysUp $s; SysUp $alt
+  Start-Sleep -Milliseconds 500; SysDown $alt; Start-Sleep -Milliseconds 80; SysDown $s; Start-Sleep -Milliseconds 300; SysUp $alt; Start-Sleep -Milliseconds 200; Up $s
+  Start-Sleep -Milliseconds 300; Tap $esc; CaseEnd
   Case 'focus'; Down $w; Hold $w 500; [void][W]::PostMessageW($target, 0x0008, [IntPtr]0, [IntPtr]0); Start-Sleep -Milliseconds 1000; Up $w; CaseEnd
 }
 # Outside the sandbox the game's input script plays the cycle (the window's input is ignored).
@@ -209,7 +250,8 @@ if ($Scripted) { Start-Sleep -Seconds 40 }
 while ((Get-Date) -lt $end) {
   foreach ($k in $keys) {
     [void][W]::PostMessageW($target, 0x100, [IntPtr]$k[0], [IntPtr](1 -bor ($k[1] -shl 16))); "$(Now) key $($k[2]) down"
-    if ($k[2] -eq 'd') {
+    if ($KeySet -eq 'ad') { Start-Sleep -Milliseconds 300 }
+    elseif ($k[2] -eq 'd') {
       Start-Sleep -Milliseconds 250
       [void][W]::PostMessageW($target, 0x204, [IntPtr]2, $pos); "$(Now) rclick down"; Start-Sleep -Milliseconds 120
       [void][W]::PostMessageW($target, 0x205, [IntPtr]0, $pos); "$(Now) rclick up"; Start-Sleep -Milliseconds 130
@@ -230,6 +272,7 @@ while ((Get-Date) -lt $end) {
     Start-Sleep -Milliseconds 450
   }
 }
+if ($burners) { $burners | Stop-Job; $burners | Remove-Job -Force; "$(Now) burn end" }
 if ($ffJob) { Wait-Job $ffJob -Timeout 30 | Out-Null; "video: $((Receive-Job $ffJob) -join ' ')" }
 Start-Sleep -Seconds 8; "$(Now) closing"
 [void][W]::PostMessageW($target, 0x10, [IntPtr]0, [IntPtr]0)
@@ -244,6 +287,16 @@ fps="${FPS:-15}"
 cap=(--max-frame-rate "$fps"); [ "$fps" = 0 ] && { cap=(); fps=60; }
 sandbox=(--sandbox standard); scripted=(); scripted_flag=""
 raw=()
+if [ "${RAW:-0}" != 1 ] && [ "${NOSANDBOX:-0}" != 1 ] && [ "${POINTER:-1}" = 1 ]; then
+    export ONI_TEST_CAMERA_POINTER=1
+    export WSLENV="$WSLENV:ONI_TEST_CAMERA_POINTER"
+fi
+for pair in JITTER:ONI_TEST_CAMERA_FRAMES HANDOVER_DELAY:ONI_TEST_CAMERA_HANDOVER_DELAY INPUT_DELAY:ONI_TEST_CAMERA_INPUT_DELAY; do
+    name="${pair%%:*}" variable="${pair#*:}"
+    [ -n "${!name:-}" ] || continue
+    export "$variable=${!name}"
+    export WSLENV="$WSLENV:$variable"
+done
 if [ "${RAW:-0}" = 1 ]; then
     # Raw input outside the sandbox (--smooth-camera-raw-input): the test hooks play the keys and
     # wheel turns between frames as a raw input source would see them (ONI_TEST_CAMERA_INPUT).
@@ -277,13 +330,24 @@ fi
 if [ "${STALLS:-0}" = 1 ]; then
     for (( g = 700 + 3 * fps; g < 700 + 40 * fps; g += 5 * fps )); do scripted+=(--input "$g:gc"); done
 fi
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(wslpath -w "$out")\\pans.ps1" -RunHome "$home_win" -Video "$video" -Scripted "$scripted_flag" -Cases "${CASES:-}" > "$out/pans.txt" 2>&1 &
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(wslpath -w "$out")\\pans.ps1" -RunHome "$home_win" -Video "$video" -Scripted "$scripted_flag" -Cases "${CASES:-}" -KeySet "${KEYS:-}" -Burn "${BURN:-0}" > "$out/pans.txt" 2>&1 &
 pans=$!
+# After the zoom in at frame 630, which would take the fly's size back.
+[ -n "${FLY:-}" ] && scripted+=(--input "640:fly:$FLY")
+# EXTRA_INPUT="F:ACTION[:ARG] ...": more --input steps (a mid-run resize, say).
+for e in ${EXTRA_INPUT:-}; do scripted+=(--input "$e"); done
+# OVERLAY=KEY (F6, or shift+F3): the overlay its key opens, at frame 660, before the pans.
+if [ -n "${OVERLAY:-}" ]; then
+    case "$OVERLAY" in
+        shift+*) scripted+=(--input "658:keydown:LeftShift" --input "660:key:${OVERLAY#shift+}" --input "662:keyup:LeftShift") ;;
+        *) scripted+=(--input "660:key:$OVERLAY") ;;
+    esac
+fi
 # Unpaused at speed 3 (a fixture loads paused): Space at frame 620; "input f650" marks it.
 set +e
 timeout 900 "$stage/host/OniMoono.exe" "${sandbox[@]}" --game "$game" --run-home "$home_win" --audio-wav "$home_win" --game-tweak none --splash none --log-paths full \
-    --native-override "steam_api64=$stage_win\\steamstub\\steam_api64.dll" -screen-fullscreen 1 -monitor 2 --no-focus --frame-stats \
-    --smooth-camera "${SMOOTH:-on}" "${cap[@]}" --frames 20000 --input 600:key:Escape --input 620:key:Space --input 630:key:KeypadPlus --input 650:gc "${scripted[@]}" "${raw[@]}" \
+    --native-override "steam_api64=$stage_win\\steamstub\\steam_api64.dll" -screen-fullscreen 1 -monitor "${ONI_WIN_MONITOR:-2}" --no-focus --frame-stats \
+    --smooth-camera "${SMOOTH:-on}" --smooth-camera-margin "${MARGIN:-normal}" "${cap[@]}" --frames 20000 --input 600:key:Escape --input 620:key:Space --input 630:key:KeypadPlus --input 650:gc "${scripted[@]}" "${raw[@]}" \
     > "$out/game.out" 2>&1
 echo "exit $?"
 set -e

@@ -153,6 +153,159 @@ namespace OniMoono.Tests
 
         public static IEnumerable<object[]> Rates => [[3], [5], [15], [30], [60]];
 
+        /// A camera at rest hands over the time step it came to rest with: a pan key pressed then is
+        /// steered by the launcher on the frame it has and by the game on the newest one it
+        /// rendered, which can still be on its way, and the two pans must be the same one. A change
+        /// of the frame rate by half or more (a stall) takes the new frame's.
+        [Fact]
+        public void ARestingCameraKeepsItsTimeStep()
+        {
+            var game = new Game { Position = new(60, 80, 0), Size = 10, TargetSize = 10, SmoothDt = 1f / 15 };
+            var motion = new AsyncCameraMotion();
+            motion.Sample(1, 0, game.Scene(10, 1f / 15), 10);
+            var rested = motion.Path;
+            game.Update(.059f);
+            motion.Sample(1, 1, game.Scene(10.059, .059f), 10.06);
+            Assert.Equal((rested.Start, rested.FrameTime, rested.SmoothDt), (motion.Path.Start, motion.Path.FrameTime, motion.Path.SmoothDt));
+            Assert.Equal(0, motion.Path.Duration);
+            // The game slows to 5 fps for good: from the third such frame (the usual time) on.
+            double time = 10.059;
+            for (int k = 2; k <= 4; k++)
+            {
+                game.Update(.2f);
+                time += .2;
+                motion.Sample(1, k, game.Scene(time, .2f), time + .01);
+            }
+            Assert.Equal(.2f, motion.Path.FrameTime, 4);
+            // Moving, a frame's own.
+            game.Right = true;
+            game.Update(.21f);
+            motion.Sample(1, 5, game.Scene(time + .21, .21f), time + .22);
+            Assert.True(motion.Path.Duration > 0);
+            Assert.InRange(motion.Path.FrameTime, .15f, .3f);
+        }
+
+        /// A rest that came with a stall's step keeps it while the frame rate is uneven, and takes
+        /// the frame's own once the frame's, the usual and ONI's smoothed times have settled on
+        /// another (the next pan then eases out its release by the frame rate it runs at).
+        [Fact]
+        public void ARestLetsGoOfAStallsStepOnceTheFrameRateSettles()
+        {
+            var game = new Game { Position = new(60, 80, 0), Size = 10, TargetSize = 10, SmoothDt = .091f };
+            var motion = new AsyncCameraMotion();
+            double time = 10;
+            motion.Sample(1, 0, game.Scene(time, .091f), time);
+            Assert.Equal(.091f, motion.Path.FrameTime, 4);
+            for (int k = 1; k <= 12; k++)
+            {
+                game.Update(1f / 15);
+                time += 1.0 / 15;
+                motion.Sample(1, k, game.Scene(time, 1f / 15), time + .01);
+                if (k == 2) Assert.Equal(.091f, motion.Path.FrameTime, 4);
+            }
+            Assert.Equal(1f / 15, motion.Path.FrameTime, 4);
+            Assert.Equal(0, motion.Path.Duration);
+        }
+
+        /// Frames a pan button holds still, and the first after its up, keep the step of the frame
+        /// before (the launcher steers the button's up on the frame it has, the game on its
+        /// newest), also over a stall's frame; a change of the frame rate by half or more that all three times see takes the
+        /// frame's own.
+        [Fact]
+        public void AGrippedFrameKeepsTheStepItWasGrippedOn()
+        {
+            var game = new Game { Position = new(60, 80, 0), Size = 10, TargetSize = 10, Right = true, SmoothDt = 1f / 15 };
+            var motion = new AsyncCameraMotion();
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                double time = 50;
+                motion.Sample(1, 0, game.Scene(time, 1f / 15), time);
+                var held = motion.Path;
+                Assert.Equal(1f / 15, held.FrameTime, 4);
+                // The drag: a stall's frame, then one nearer the usual time, the target moving.
+                (float Dt, float X)[] frames = [(.22f, 61), (.08f, 62)];
+                int k = 1;
+                foreach (var (dt, x) in frames)
+                {
+                    game.SmoothDt = game.SmoothDt * 2f / 3f + dt / 3f;
+                    time += dt;
+                    (game.Position, game.TargetPos, game.KeyPanDelta) = (new(x, 80, 0), new(x, 80, 0), Vector3.zero);
+                    motion.Sample(1, k++, game.Scene(time, dt) with { Panning = true }, time + .01);
+                    Assert.Equal(held.FrameTime, motion.Path.FrameTime);
+                    Assert.Equal(0, motion.Path.Duration);
+                }
+                // The button's up, the key still held: the first frame after it, another stall's.
+                game.SmoothDt = game.SmoothDt * 2f / 3f + .17f / 3f;
+                time += .17;
+                motion.Sample(1, k++, game.Scene(time, .17f), time + .01);
+                Assert.Equal(held.FrameTime, motion.Path.FrameTime);
+                Assert.True(motion.Path.HeldDrive);
+                // The game slows to 3 fps for good: once all three times see it, the frame's own.
+                for (int n = 0; n < 6; n++)
+                {
+                    game.SmoothDt = game.SmoothDt * 2f / 3f + .33f / 3f;
+                    time += .33;
+                    motion.Sample(1, k++, game.Scene(time, .33f) with { Panning = true }, time + .01);
+                }
+                Assert.InRange(motion.Path.FrameTime, .15f, .34f);
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        /// A frame at rest where a pan key's release comes to rest keeps the release's path while
+        /// it moves, then its step: the launcher can still have the release's frame when the next
+        /// key goes down. Also after a long frame (ONI drains its pan in one), at any frame rate;
+        /// a frame off that rest has its own.
+        [Theory]
+        [InlineData(.1, .3f, false)]
+        [InlineData(2, .3f, false)]
+        [InlineData(.1, .3f, true)]
+        public void ARestAfterAReleaseKeepsTheReleasesStep(double after, float dt, bool off)
+        {
+            var game = new Game { Position = new(60, 80, 0), Size = 10, TargetSize = 10, SmoothDt = 1f / 15 };
+            var motion = new AsyncCameraMotion();
+            double time = 10;
+            motion.Sample(1, 0, game.Scene(time, 1f / 15), time);
+            int k = 1;
+            for (; k <= 7; k++)
+            {
+                game.Right = k <= 6;
+                game.Update(1f / 15);
+                time += 1f / 15;
+                motion.Sample(1, k, game.Scene(time, 1f / 15), time + .01);
+            }
+            var released = motion.Path;
+            Assert.InRange(released.Duration, .15, 1.5);
+            // A long frame that ends at the release's rest (AsyncCameraView.AccountForHeldPan
+            // lands such frames on the display's path), or off it by a world unit.
+            time = released.Start + after;
+            var rest = released.At(released.Start + released.Duration);
+            (game.Position, game.KeyPanDelta) = (new(rest.X + (off ? 1 : 0), rest.Y, 0), Vector3.zero);
+            game.SmoothDt = game.SmoothDt * 2f / 3f + dt / 3f;
+            motion.Sample(1, k, game.Scene(time, dt), time + .01);
+            if (off)
+                Assert.Equal((time, 0.0), (motion.Path.Start, motion.Path.Duration));
+            else if (after < released.Duration)
+                Assert.Equal(released, motion.Path);
+            else
+            {
+                Assert.Equal(0, motion.Path.Duration);
+                Assert.Equal(released.FrameTime, motion.Path.FrameTime);
+                // On the release's steps, from the last one at or before the frame, with ONI's
+                // smoothDt there.
+                double steps = (motion.Path.Start - released.Start) / released.FrameTime;
+                Assert.Equal(Math.Round(steps), steps, 4);
+                Assert.InRange(motion.Path.Start, time - released.FrameTime, time);
+                Assert.Equal(released.SmoothAt(motion.Path.Start), motion.Path.SmoothDt);
+                // A key let go after the release's start is in the frame's pose: replayed on its
+                // path (AsyncCamera.SteerByKeys), it moves the view no further.
+                (double Down, double Up) Keys(int slot) => slot == 1 ? (released.Start - .5, released.Start + .01) : (double.NaN, double.NaN);
+                var steered = AsyncCamera.SteerByKeys(motion.Path, time + .3, 1440, Keys);
+                Assert.Equal(rest.X, steered.At(time + .3).X, 3);
+            }
+        }
+
         [Theory, MemberData(nameof(Rates))]
         public void AFlightLandsOnEachGameFrame(int fps)
         {
@@ -240,6 +393,39 @@ namespace OniMoono.Tests
         }
 
         [Fact]
+        public void APanIntoTheWorldsEdgeKeepsItsSpeedUpToTheEdge()
+        {
+            // ConstrainToWorld clamps the game's step, not the straight line to it: between two
+            // frames the view goes on at the pan's speed and stops at the edge (async_camera_law.h
+            // camera_law_between), and the rule's state, a key's rebase and the pose agree there.
+            var path = new CameraTrajectory(0, double.PositiveInfinity, new(60, 300, 12), new(60, 300, 12), 1f / 15, 1f / 15, ZoomSpeed, 0, 0, 0,
+                0, 0, 0, 1, KeyPanningSpeed / 20, KeyPanningEasing, float.PositiveInfinity, new(0, 0, 256, 320), Aspect);
+            float top = 320 * 1.1f - .34f * 12;
+            double refresh = 1 / 60.0;
+            float last = path.At(0).Y, speed = 0;
+            int stopped = 0;
+            for (int i = 1; i < 600 && stopped == 0; i++)
+            {
+                double now = i * refresh;
+                var p = path.At(now);
+                Assert.True(p.Y <= top + 1e-4f);
+                Assert.True(path.StateAt(now, out var state));
+                Assert.Equal(p.Y, state.Y, 4);
+                Assert.Equal(p.Y, path.WithKeys(now, Height, 0, 1).At(now).Y, 3);
+                float step = p.Y - last;
+                if (p.Y < top - 1e-4f)
+                {
+                    if (i > 30) Assert.True(step >= speed * .97f, $"refresh {i}: {step} after {speed}");
+                    speed = step;
+                }
+                else stopped = i;
+                last = p.Y;
+            }
+            Assert.True(stopped > 30 && speed > 0);
+            Assert.Equal(top, path.At(stopped * refresh + 1).Y, 3);
+        }
+
+        [Fact]
         public void AnAdvancedTrajectoryShowsTheSamePoses()
         {
             // A landed frame hands the display the trajectory it showed (AsyncCamera.ShownPathAt),
@@ -271,6 +457,166 @@ namespace OniMoono.Tests
             Assert.True(late.Duration >= 0);
         }
 
+        [Theory]
+        [InlineData(30, 19.999996f, 20f, true)]
+        [InlineData(180, 16.000027f, 16f, true)]
+        [InlineData(15, 17f, 20f, true)]
+        [InlineData(180, 20f, 16f, true)]
+        [InlineData(30, 19.999996f, 20f, false)]
+        [InlineData(180, 16.000027f, 16f, false)]
+        public void AZoomingPanContinuesTheShownPathAcrossAStall(int fps, float size, float target, bool steering)
+        {
+            // A wheel zoom can stay a few ulps from its target indefinitely. A collection
+            // holds up input, then turns up in the NEXT frame's delta. Neither frame should
+            // restart the trajectory or apply the pan a second time.
+            float dt = 1f / fps;
+            var game = new Game
+            {
+                Position = new(60, 120, 0), Size = size, TargetSize = target, Right = true,
+                Mouse = new(.8f, .3f), SmoothDt = dt
+            };
+            var display = new AsyncCameraMotion();
+            double now = 15;
+            AsyncCamera.SteeredByLauncher = steering;
+            try
+            {
+                var scene = game.Scene(now, dt);
+                AsyncCamera.NoteScene(71, 0, scene);
+                display.Sample(71, 0, scene, now);
+                var uninterrupted = display.Path;
+                int frame = 0;
+                foreach ((double elapsed, float reported) in new[] { (.139 + dt, dt), (.006, .139f + dt), (.011, .006f), (.018, .011f) })
+                {
+                    now += elapsed;
+                    game.Update(reported);
+                    var landed = AsyncCamera.ShownMotion(now, new Vector4(0, 0, target, ZoomSpeed));
+                    Assert.True(landed.HasValue);
+                    var (pan, zoom) = landed.Value;
+                    game.Position = new(pan.x, pan.y, 0);
+                    game.KeyPanDelta = new(pan.z, pan.w, 0);
+                    game.Size = zoom;
+                    scene = game.Scene(now, reported);
+                    AsyncCamera.NoteScene(71, ++frame, scene);
+                    display.Sample(71, frame, scene, now);
+                    for (int tick = 0; tick <= 6; tick++)
+                    {
+                        double at = now + tick / 180.0;
+                        var expected = uninterrupted.At(at);
+                        var actual = display.Path.At(at);
+                        Assert.Equal(expected.X, actual.X, 3);
+                        Assert.Equal(expected.Y, actual.Y, 3);
+                        Assert.Equal(expected.Size, actual.Size, 3);
+                    }
+                }
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        [Fact]
+        public void ANewZoomTargetOrFlightDoesNotInheritTheOldPan()
+        {
+            var game = new Game { Position = new(60, 120, 0), Size = 12, TargetSize = 9, SmoothDt = 1f / 60 };
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                AsyncCamera.NoteScene(72, 0, game.Scene(20, 1f / 60));
+                Assert.Null(AsyncCamera.ShownMotion(20.02, new Vector4(0, 0, 14, ZoomSpeed)));
+                Assert.Null(AsyncCamera.ShownAt(20.02));
+                Assert.NotNull(AsyncCamera.ShownMotion(20.02, new Vector4(0, 0, 9, ZoomSpeed)));
+                game.TargetPosSet = true;
+                game.TargetPos = new(30, 150, 0);
+                AsyncCamera.NoteScene(72, 1, game.Scene(20.03, 1f / 60));
+                Assert.Null(AsyncCamera.ShownMotion(20.04, new Vector4(0, 0, 9, ZoomSpeed)));
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        [Fact]
+        public void AReleasedPanLandsWhereItRestsAfterItsEnd()
+        {
+            // A pan key let go keeps its drive to the end of the step under way (Releasing). A
+            // frame that comes after that path settled (a long frame) lands where the view came
+            // to rest, not where the game's own held time put it (a 120 to 275 px glide back).
+            var game = new Game { Position = new(60, 120, 0), Size = 12, TargetSize = 12, Right = true, SmoothDt = 1f / 15 };
+            var times = AsyncCamera.PanKeyTime;
+            AsyncCamera.PanKeyTime = slot => slot == 1 ? (39.5, 40.03) : (double.NaN, double.NaN);
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                AsyncCamera.NoteScene(76, 0, game.Scene(40, 1f / 15) with { CameraKeys = 1 });
+                var zoom = new Vector4(0, 0, 12, ZoomSpeed);
+                var rest = AsyncCamera.ShownMotion(41.3, zoom);
+                Assert.True(rest.HasValue);
+                var later = AsyncCamera.ShownMotion(41.6, zoom);
+                Assert.True(later.HasValue);
+                Assert.Equal(rest.Value.Pan.x, later.Value.Pan.x, 4);
+                Assert.True(rest.Value.Pan.x > 60.5f);
+                Assert.True(Math.Abs(rest.Value.Pan.z) < .01f);
+                Assert.Equal(rest, AsyncCamera.ShownRelease(41.3, zoom));
+                // Long after, the game has the view: nothing to land on.
+                Assert.Null(AsyncCamera.ShownMotion(45, zoom));
+                // A key pressed after the frame (ONI has yet to flag it) is no release.
+                game.Right = false;
+                AsyncCamera.NoteScene(76, 1, game.Scene(41, 1f / 15) with { CameraKeys = 1 });
+                AsyncCamera.PanKeyTime = slot => slot == 1 ? (41.03, double.NaN) : (double.NaN, double.NaN);
+                Assert.NotNull(AsyncCamera.ShownMotion(41.1, zoom));
+                Assert.Null(AsyncCamera.ShownRelease(41.1, zoom));
+            }
+            finally
+            {
+                AsyncCamera.SteeredByLauncher = false;
+                AsyncCamera.PanKeyTime = times;
+            }
+        }
+
+        [Fact]
+        public void ASettledZoomCanFinishAndTheNextGrabCanLand()
+        {
+            var game = new Game { Position = new(70, 120, 0), Size = 16.000027f, TargetSize = 16, SmoothDt = 1f / 180 };
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                AsyncCamera.NoteScene(73, 0, game.Scene(25, 1f / 180));
+                Assert.Null(AsyncCamera.ShownMotion(25.02, new Vector4(0, 0, 16, ZoomSpeed)));
+                Assert.NotNull(AsyncCamera.ShownAt(25.02));
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(1, false)]
+        [InlineData(3, true)]
+        public void OnlyAnAcceptedWheelTurnUsesItsTime(int keys, bool acceptsWheel)
+        {
+            // A second notch before the next poll is part of the same turn. Its first
+            // event sets the time, the game sets the target. A panel can own the wheel.
+            var game = new Game { Position = new(70, 120, 0), Size = 12, TargetSize = 12, SmoothDt = 1f / 30 };
+            var times = AsyncCamera.PanKeyTime;
+            AsyncCamera.PanKeyTime = _ => (double.NaN, double.NaN);
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                // A world of each case's own: the cases share AsyncCamera's frames.
+                var scene = game.Scene(30, 1f / 30) with { CameraKeys = keys };
+                AsyncCamera.NoteScene(74 + keys, 0, scene);
+                AsyncCamera.SteerWheel(1, 30.01);
+                AsyncCamera.SteerWheel(1, 30.02);
+                Assert.Null(AsyncCamera.ShownMotion(30.03, new Vector4(0, 0, 12, ZoomSpeed)));
+                var turn = AsyncCamera.ShownMotion(30.03, new Vector4(0, 0, 10, ZoomSpeed));
+                Assert.Equal(acceptsWheel, turn.HasValue);
+                // 0.6 of a 30 fps step from 30.01, on the curve between steps (11.8 on a straight line).
+                if (acceptsWheel) Assert.Equal(11.7927f, turn.Value.Size, 3);
+                AsyncCamera.NoteScene(74 + keys, 1, scene with { SampleTime = 30.04 });
+                Assert.Null(AsyncCamera.ShownMotion(30.05, new Vector4(0, 0, 10, ZoomSpeed)));
+            }
+            finally
+            {
+                AsyncCamera.SteeredByLauncher = false;
+                AsyncCamera.PanKeyTime = times;
+            }
+        }
+
         [Fact]
         public void AFrameSampledAfterTheNextViewWasReadStillLands()
         {
@@ -298,6 +644,73 @@ namespace OniMoono.Tests
         }
 
         [Fact]
+        public void AHeldPanLandsAfterAZoomThatStoppedAnUlpShort()
+        {
+            // ONI's zoom eases in by Mathf.Lerp, whose step rounds to nothing an ulp or two short
+            // of the target: after a wheel zoom the size stays unequal to its target for good. A
+            // held pan's frames still land where the view was shown (AsyncCamera.ShownAt).
+            float target = 8, stuck = MathF.BitDecrement(target);
+            Assert.Equal(stuck, Mathf.Lerp(stuck, target, ZoomSpeed * (1f / 15)));
+            var game = new Game { Position = new(60, 120, 0), Size = stuck, TargetSize = target, Right = true, SmoothDt = 1f / 15 };
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                for (int k = 0; k < 4; k++)
+                {
+                    game.Update(1f / 15);
+                    AsyncCamera.NoteScene(1, 100 + k, game.Scene(20 + k / 15.0, 1f / 15));
+                }
+                Assert.NotEqual(target, game.Size);
+                double next = 20 + 4 / 15.0;
+                var shown = AsyncCamera.ShownAt(next);
+                Assert.NotNull(shown);
+                var landed = AsyncCamera.ShownPathAt(next, new(shown.Value.x, shown.Value.y, game.Size));
+                Assert.NotNull(landed);
+                Assert.Equal(shown.Value.x, landed.Value.At(next).X, 3);
+                // A zoom still under way is not steady: those frames keep their own trajectory.
+                Assert.False(AsyncCamera.SteadySize(8.01f, target));
+                Assert.True(AsyncCamera.SteadySize(stuck, target));
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        /// A held pan's frame keeps the shown path while a camera flight's zoom still settles, the
+        /// cursor moved (a right drag): the zoom left moves the view by the anchor times the size
+        /// to go, a fraction of a pixel here. A zoom with far to go keeps the frame's own anchor.
+        [Fact]
+        public void AHeldPanLandsWhileAZoomSettlesUnderAMovedCursor()
+        {
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                int generation = 7;
+                foreach (var (size, keeps) in new[] { (8.002f, true), (8.5f, false) })
+                {
+                    generation++;
+                    var game = new Game { Position = new(60, 120, 0), Size = size, TargetSize = 8, Right = true, SmoothDt = 1f / 15 };
+                    var motion = new AsyncCameraMotion();
+                    var first = game.Scene(30, 1f / 15);
+                    AsyncCamera.NoteScene(generation, 0, first);
+                    motion.Sample(generation, 0, first, 30);
+                    var held = motion.Path;
+                    Assert.False(AsyncCamera.SteadySize(held.From.Size, held.To.Size));
+                    double next = 30 + 1.0 / 15;
+                    // A zoom under way: the frame lands where the view was shown (ShownMotion with the zoom).
+                    var shown = AsyncCamera.ShownMotion(next, new Vector4(0, 0, 8, ZoomSpeed));
+                    Assert.NotNull(shown);
+                    game.Position = new(shown.Value.Pan.x, shown.Value.Pan.y, 0);
+                    game.Size = shown.Value.Size;
+                    // The cursor is elsewhere now.
+                    game.Mouse = new(.9f, .15f);
+                    motion.Sample(generation, 1, game.Scene(next, 1f / 15), next);
+                    Assert.Equal(keeps, motion.Path.Start == held.Start);
+                    Assert.Equal(keeps, motion.Path.AnchorX == held.AnchorX);
+                }
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        [Fact]
         public void AJitteringFrameTimeStaysWithinATenthOfAStep()
         {
             // ±15% from frame to frame: the next frame's time is not known, so the shown pose
@@ -314,10 +727,119 @@ namespace OniMoono.Tests
         }
 
         [Fact]
+        public void AFrameWithNoKeyEitherSideLandsOnAReleasedPan()
+        {
+            // AsyncCameraView.AccountForHeldPan. The frame that took a pan key's release landed on
+            // the display's motion with ONI's pan drained; the next one, short and with no pan
+            // left, was left to ONI, which stopped short of the view the display had driven on
+            // to the end of the step under way: it glided back 174 px at 14 fps.
+            const int Left = 1;
+            Assert.Equal(OniMoono.GameTweaks.AsyncCameraLanding.Motion,
+                OniMoono.GameTweaks.AsyncCameraLandings.For(true, true, 0, Left, false, false));
+            Assert.Equal(OniMoono.GameTweaks.AsyncCameraLanding.Release,
+                OniMoono.GameTweaks.AsyncCameraLandings.For(true, false, 0, 0, false, false));
+            // Keys held on with ONI's pan under way, or a zoom: the display's motion.
+            Assert.Equal(OniMoono.GameTweaks.AsyncCameraLanding.Motion,
+                OniMoono.GameTweaks.AsyncCameraLandings.For(true, false, Left, Left, true, false));
+            Assert.Equal(OniMoono.GameTweaks.AsyncCameraLanding.Motion,
+                OniMoono.GameTweaks.AsyncCameraLandings.For(true, false, 0, 0, false, true));
+            // A key ONI took without its time, or a frame after a gap: ONI's own.
+            Assert.Equal(OniMoono.GameTweaks.AsyncCameraLanding.None,
+                OniMoono.GameTweaks.AsyncCameraLandings.For(true, false, Left, 0, false, false));
+            Assert.Equal(OniMoono.GameTweaks.AsyncCameraLanding.None,
+                OniMoono.GameTweaks.AsyncCameraLandings.For(false, true, 0, 0, false, false));
+        }
+
+        [Fact]
+        public void AHeldPanStartedOnAStallTakesTheNextFramesTimeStep()
+        {
+            // A held pan the display shows is handed over again with each frame, with the time
+            // step of the frame it started on: a stall's 225 ms, and its release then stopped the
+            // view dead (CameraTrajectory.Releasing) while ONI's 80 ms frames drained the pan on.
+            // A much shorter frame takes its own step from the pose shown at its start.
+            var game = new Game { Position = new(60, 120, 0), Size = 12, TargetSize = 12, Right = true, SmoothDt = .2f };
+            var motion = new AsyncCameraMotion();
+            AsyncCamera.SteeredByLauncher = true;
+            try
+            {
+                var first = game.Scene(10, .225f);
+                AsyncCamera.NoteScene(5, 0, first);
+                motion.Sample(5, 0, first, 10);
+                Assert.Equal(.225f, motion.Path.FrameTime);
+                double next = 10.08;
+                var shown = AsyncCamera.ShownAt(next);
+                Assert.NotNull(shown);
+                game.Position = new(shown.Value.x, shown.Value.y, 0);
+                var scene = game.Scene(next, .08f);
+                var held = motion.Path.At(next + .3);
+                var pose = motion.Sample(5, 1, scene, next);
+                Assert.Equal(.08f, motion.Path.FrameTime);
+                Assert.True(motion.Path.HeldDrive);
+                Assert.Equal(shown.Value.x, pose.X, 3);
+                // Still a held pan at the same speed, give or take ONI's easing.
+                Assert.InRange(motion.Path.At(next + .3).X, held.X - .15f * (held.X - shown.Value.x), held.X + .15f * (held.X - shown.Value.x));
+                // A frame close to the path's own step keeps it.
+                var other = new AsyncCameraMotion();
+                other.Sample(5, 0, first, 10);
+                other.Sample(5, 1, game.Scene(next, .2f), next);
+                Assert.Equal(.225f, other.Path.FrameTime);
+            }
+            finally { AsyncCamera.SteeredByLauncher = false; }
+        }
+
+        [Fact]
+        public void ARetimedHeldPanKeepsItsSpeed()
+        {
+            // A held pan on a 120 ms step has no pan left after each step (smoothDt times the
+            // easing reaches 1); on ONI's 60 ms steps some stays. Retimed, the pan used to build
+            // that up from nothing: the view slowed by a third for a few refreshes and stayed
+            // 0.8-0.9 units behind. It goes on at the speed shown.
+            var held = new CameraTrajectory(10, double.PositiveInfinity, new(60, 120, 20), new(60, 120, 20), .12f, .12f, 0, 0, 0, 0,
+                0, 0, 1, 0, KeyPanningSpeed / 20f, KeyPanningEasing, float.PositiveInfinity, default, Aspect);
+            double at = 10.35;
+            float speed = (held.At(at + .01).X - held.At(at).X) / .01f;
+            var retimed = held.Retimed(at, 1440, .06f);
+            Assert.Equal(held.At(at).X, retimed.At(at).X, 4);
+            for (double t = at; t < at + .5; t += 1.0 / 60)
+                Assert.InRange((retimed.At(t + 1.0 / 60).X - retimed.At(t).X) * 60, .99f * speed, 1.01f * speed);
+            // Let go, the pan left drains on as ONI's would.
+            Assert.True(retimed.PanX > 0);
+        }
+
+        [Theory]
+        [InlineData(15)]
+        [InlineData(30)]
+        public void AReleasedPanSlowsWithoutStairs(int fps)
+        {
+            // Between steps the view follows a curve through them (CameraTrajectory.Between). On
+            // straight lines a pan key's release at 15 fps slowed in stairs, 41 to 29 to 16, 16,
+            // 16 to 12 px a refresh; ONI at 60 fps slows by 15 % a refresh.
+            var held = new CameraTrajectory(10, double.PositiveInfinity, new(100, 50, 20), new(100, 50, 20), 1f / fps, 1f / fps, ZoomSpeed, 0, 0, 0,
+                0, 0, 1, 0, KeyPanningSpeed / 20, KeyPanningEasing, float.PositiveInfinity, default, Aspect);
+            double up = 13 + .37 / fps, refresh = 1 / 60.0;
+            var let = held.WithKeys(up, Height, 0, 0);
+            // The part of the step the display showed with the key held stays as it was.
+            Assert.Equal(held.At(up + .5 / fps).X, let.At(up + .5 / fps).X, 4);
+            var steps = new List<float>();
+            for (int k = -3; k < 40; k++)
+                steps.Add((let.At(up + (k + 1) * refresh).X - let.At(up + k * refresh).X) * Height / (2 * 20));
+            float speed = steps[0], jerk = 0;
+            for (int k = 1; k < steps.Count; k++)
+            {
+                Assert.True(steps[k] <= steps[k - 1] + .01f, $"refresh {k}: {steps[k]} after {steps[k - 1]}");
+                if (k + 1 < steps.Count) jerk += Math.Abs(steps[k + 1] - 2 * steps[k] + steps[k - 1]);
+            }
+            output.WriteLine($"{fps} fps: " + string.Join(" ", steps.ConvertAll(v => v.ToString("0"))) + $", jerk {jerk / speed:0.00}");
+            // The steps' changes over the release, against the held speed: on straight lines 1.04
+            // at 15 fps and 0.96 at 30, on the curve 0.69 and 0.55.
+            Assert.InRange(jerk / speed, 0, .8f);
+        }
+
+        [Fact]
         public void TheCSideIsTheSameStructure()
         {
-            // async_camera_law.h's CameraTrajectory: two doubles, two poses, 18 floats.
-            Assert.Equal(112, System.Runtime.CompilerServices.Unsafe.SizeOf<CameraTrajectory>());
+            // async_camera_law.h's CameraTrajectory: two doubles, three poses, 20 floats, padded to 8 bytes.
+            Assert.Equal(136, System.Runtime.CompilerServices.Unsafe.SizeOf<CameraTrajectory>());
         }
     }
 }

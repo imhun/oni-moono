@@ -161,6 +161,8 @@ start-up; none is needed to play):
 - `ONI_TWEAK_SAMPLE_VERIFY=0`: `fast-anim-batches` and `fast-symbol-overrides` make no sampled
   checks ([tweaks/README.md](tweaks/README.md#sampled-checks); on by default).
 - `ONI_FAST_ANIM_BATCHES_SERIAL=1`: `fast-anim-batches` leaves every write to the game's loop.
+- `ONI_CULL_ANIM_BATCHES_BYPASS=1`: `cull-anim-batches` draws every batch without a box, as the
+  game does (its A/B switch).
 - `ONI_SYMBOL_PLANS=0`: `fast-symbol-overrides` only skips unchanged writes, and keeps no
   applications.
 - `ONI_FETCH_STATS=1`: `FETCHSTATS` lines every 600 frames with the fetch update's time on the
@@ -483,6 +485,8 @@ The rest is the engine itself, profiled on U57 and fixed where the game leans on
 | Blits rent their property sheets and a new block's texture store is made at its size; Instantiate copies serialized structs without boxing; a parent's child list grows with spare slots | allocations at those sites: late-game colony 0.71 → 0.20 MB/s, mid-game 0.46 → 0.13; in all, late-game 323 → 285 KB a frame, mid-game 160 → 148 (1.96 → 1.80 MB a game second) (Linux, speed 3, 600 s, a busy machine) |
 | The engine's own frame keeps its per-frame buffers (pass copies, render targets, temporary-texture lookups, the canvas render events' handlers); canvas element copies share the arrays released copies give back, and uniform channels one array | allocations: mid-game colony 159 → 109 KB a frame (1.81 → 1.26 MB a game second), canvas rebuilds 17.7 → 3.5 KB a frame; late-game colony at 20 fps 381 → 309 KB a frame (2.46 → 2.06 MB a game second), canvas rebuilds 48.8 → 18.2; a collection fewer in 600 s on both (U59, Linux, speed 3, 600 s) |
 | An overlay canvas's draws are put in the order Unity's batcher uses where no pixel changes, so draws of one material and texture merge across elements (`--no-ui-reorder` turns it off) | Load screen, a colony of 715 saves: 5,069 → 76 draws a frame, frame 30–31 → 6–13 ms; the colony list 254 → 80 draws (five pages 896 → 82); in a colony, the research screen 3,817 → 1,080 draws (frame 21.5 → 15.5 ms), a building's details 559 → 294, the build menu 440 → 250, the codex 589 → 270 (every draw of the frame; Linux, Mesa d3d12); the ordering costs 0.05–0.35 ms a frame |
+| A layout rebuild's walk stops at inactive rects, below which nothing calculates: a pooled list's hidden rows (a building's Errands tab keeps every row it ever showed) were walked on every layout of the rows in sight | Windows, the Errands tab with 10 errands after one with 7,500 rows: canvas update 24 → 4 ms a frame (#214) |
+| Overlay canvas draws wholly off the screen are left out (a Mask's stencil write and pop too), and UI animations, whose program reads no vertex position, are no longer baked again when they move | Windows, a late-game colony with the starmap open and panned: 23.5 → 19.0 ms a frame, draws 2,900 → 1,400, vertices baked 130,000–180,000 → under 4,000 a frame |
 
 Pooling draw records and resolving each material's values once per change also cut allocations
 by two thirds.
@@ -612,6 +616,12 @@ That gives the CPU side's direction, not player-facing frame rates.
 | `fast-anim-batches`<br>animation batches are written on worker threads | `World.LateUpdate` 0.96–1.01 → 0.90–0.98 ms | exact |
 | `fast-conveyor-paths`<br>the conveyor network's rebuild finds its paths from an index | the load, from the menu to the colony, 28.3–29.0 → 25.4–27.6 s | exact |
 | `fast-pipe-rebuilds` (U60)<br>one handler checks the rebuilt kind of pipes instead of every pipe handling every rebuild | a pipe network rebuild 50–66 → 28–41 ms (the handlers 6–10 ms of it)<br>frame unchanged: no rebuild in play without pipe edits | exact |
+| `fast-crowding-checks`<br>a critter's crowding count goes on from the cavity's last count when critters were only added since; a critter joining a cavity remakes its room once, and the old room comes off the end of the room list without a walk of every assignment (#202) | Linux, 2026-12-13, a late-game Spaced Out colony with 5,000 critters in one open area, one off/on launch, four tile changes each: the crowding counts in the room prober's refresh 596–1,009 → 1–6 ms, the refresh 687–1,190 → 61–341 ms; pipe changes cost nothing either way<br>the rooms, one launch each way, eight tile and ladder changes: the room updates in the refresh 53–110 → 2–8 ms, the refresh 104–331 → 39–105 ms (a loaded machine: frames of 300–600 ms around it)<br>verify: 0 wrong in 36,865 carried counts; 0 wrong in 90,113 rooms taken off the end and 90,846 assignment walks skipped, with 84,012 first rooms left out | exact |
+| `fast-food-search`<br>a critter with no food in reach goes through the items some critter eats, kept for each part of the spatial index until it changes, instead of everything around it (#233) | the search was 400–600 µs on a colony with 9,000 critters, through 3,500–4,200 items, most of them other critters; its saving was lost in the noise of a loaded machine<br>verify: 0 wrong in 49,153 searches | exact |
+| `fast-closest-items`<br>a Bionic Duplicant's closest-item scan (power banks, oxygen canisters, gear oil) checks the items pile by pile from a path-cost bound and stops once no pile can beat the best | Windows, 2026-12-16, a late-game Spaced Out colony with 12 Bionic Duplicants and 2,346 loose power banks, one launch, 12 alternating segments: the power bank sensor 1.10 → 0.35 ms an update, about −0.36 ms a frame<br>verify: 0 differed in 8,193 scans | exact |
+| `fast-arm-batches`<br>the auto-sweepers' once-a-second job hands out one sweeper a work item instead of 8 | Windows, 2026-12-16, a very late colony with 324 auto-sweepers beside large piles, one launch, 12 alternating segments: the sweepers' update 14.1 → 9.0 ms a run (once a game second), frame rate 22.2 → 23.1 fps (median pair ratio 1.035)<br>verify: every sweeper handed out once in 1,088 runs | exact |
+| `fast-errands-tab`<br>a building's Errands tab walks each Duplicant's errand list once a refresh instead of once per errand, and leaves its rows' order alone when the refresh would end with it unchanged | Windows, 2026-12-17, a mid-game Spaced Out colony with 50 Duplicants, a storage bin with queued fetch errands, one launch each (a loaded machine): the tab's update 28.0 → 1.8 ms a frame with 150 errands and 3.1 → 1.2 ms with 10; 15 → 55 fps with 150 errands (the original 4 fps)<br>verify: 0 differed in 1.59 M rows, 0 of 27,928 lists out of order | exact |
+| `cull-anim-batches`<br>each animation batch's draw carries a box computed from the bytes its shader reads, and cameras whose view misses it skip it (the batch mesh's bounds are infinite, so every batch in the chunks around the view was drawn) | Windows, 2026-12-17, one launch each, 8 alternating segments of 20 s: the late-game colony 10.28 → 9.79 ms a frame (p50 9.34 → 8.61 ms), about 460 of 690 batch draws skipped; the pile-heavy colony 41.97 → 38.92 ms (p50 40.35 → 37.11 ms), about 1,220 of 1,600 ([research/off-screen-visuals.md](research/off-screen-visuals.md))<br>verify: 0 of 88.5 M quads outside their box, 0 stale in 730,641 boxes | exact |
 | `compact-nav-links`<br>the pathfinding grids keep each cell's links packed | managed heap after the windows 8,129–8,337 → 7,891–8,104 MB<br>frame within noise | exact |
 | `fast-smi-lookups`<br>state machine lookups (`GetSMI<T>()`) are answered from earlier answers | frame within noise | exact |
 | `fast-save-roots`<br>a stored item leaves the save list by a reference search instead of `Equals` on every saved item of its kind | Linux, 2026-11-12, a late-game colony, six off/on pairs in one run: item hand-offs (`Pickupable.OnStore`) −19%, the conveyor rails' update −9%, the 200 ms sim step −3% | exact |
@@ -636,6 +646,7 @@ That gives the CPU side's direction, not player-facing frame rates.
 | Tweak | Measured | Results |
 |---|---|---|
 | `brain-rate`<br>at most 30 Duplicant and 150 critter brain updates a second of real time; more in a large colony at a high game speed, so every brain gets a turn within 15 game seconds; critters ready to inhale or excrete go first within the cap | brains 2.91–3.06 → 2.85–3.04 ms (does nothing below 30 fps)<br>Windows, with the plain caps, before the floors: 89.6–112.7 → 143.7–151.4 fps (+40%), the frame 9.7 → 6.9 ms (medians); most of it is the Duplicant cap<br>The critter cap's share was not measurable: six alternating Windows launches on the late-game colony at speed 3 gave 99, 118 and 132 fps with it and 106, 121 and 112 without, the ranges overlapping, the same build varying by a third between launches<br>Expected from the turn counts: 214 critter turns a second with the cap against 530–600 without, about 0.1 ms each, so at most 4% of the main thread on that colony (1,070 critters)<br>The floor stops the cap binding from `25 × fps` critters at speed 3 (3,000 at 120 fps): critter-heavy colonies gain nothing from it | changes timing, and when critters act |
+| `more-critter-turns`<br>as many critter brain turns a frame as give every critter one within 15 game seconds, the added ones within a tenth of the frame (#233) | costs time: on a colony with 8,900 critters at speed 3, 110 turns a frame (11–15 ms) for 5 (2–3 ms), and a turn for each critter every 16 game seconds for every 350 ([tweaks/more-critter-turns.md](tweaks/more-critter-turns.md)) | critters act sooner in huge colonies |
 | `off-screen-conveyors`<br>items on rails off screen are placed when they stop or come into view | animation updates (`Global.LateUpdate`) 2.32–2.50 → 1.78–1.83 ms; the conveyor items' colliders 0.34–0.40 → 0.08 ms<br>frame 36.4–42.2 → 32.8–36.1 ms (+6%)<br>Windows: 126.8–133.6 → 143.7–151.4 fps (+11%), about 0.8 ms a frame | changes positions while off screen |
 | `fetch-by-cell`<br>each pile of identical items is checked once in a Duplicant's fetch update, not item by item | Windows, a late-game colony with 33,600 fetchable items in 3,600 piles, 3 alternating launches each, about 30 fetch updates a second: the update 3.1–3.4 → 0.39–0.40 ms of the main thread each, its workers' CPU 6.3–6.8 → 2.1 ms each; frame 9.9–14.3 → 8.2–9.1 ms (71–101 → 110–124 fps)<br>Linux: U57 (21,000 items in 3,900 piles) the update's workers 5.6 → 3.1 ms each, frame unchanged; a mid-game colony (4,400 items in 2,700 piles) unchanged<br>the mirror: about 5.1 MB managed for 33,600 items | the same results but for ties: of identical items in one pile a Duplicant may take another |
 | `off-world-fallers`<br>bug fix for items stuck falling below a world; faster only on colonies that have them | no measurable effect on U57 (3 objects landed)<br>frame 34.6–36.0 → 32.8–36.1 ms, within noise<br>Windows: 124.7–138.8 → 143.7–151.4 fps, within the runs' noise | bug fix: such items are landed where they hang |
@@ -657,6 +668,31 @@ Notes on the rows (more in [TWEAKS.md](TWEAKS.md)):
   (13,526 gas, 13,823 liquid) it took a rebuild from 50–66 to 28–41 ms (30 forced rebuilds each
   way), and the rebuild after deconstructing 1,200 liquid pipes at once from 122 to 26 ms. Steady
   play made no rebuild in 330–390 game seconds either way (2026-11-10, Linux).
+- `fast-crowding-checks`: a tile, ladder or building that changes a cavity (an open area or
+  room) makes the room prober replace it, and each critter that was in it joins the new one and
+  recounts its critters and eggs (`OvercrowdingMonitor.Occupancy.Analyze`): N²/2 steps for N
+  critters. The original pauses the same way, 0.8–0.9 s for 5,000 critters in one cavity on the
+  same colony (#202). Each critter that joins the new cavity also has the room prober remake
+  the cavity's room twice (`RoomProber.UpdateRoom`), and each time the old room is found by a
+  walk of every room in the world and every assignment (53–110 ms of the refresh). The tweak
+  takes the room off the end of the list, skips the walk for a room nothing was ever assigned
+  to, and leaves out the first of the two rooms when the cavity has no buildings or plants
+  (nothing sees it before the second replaces it). That last part counts on the room-type checks
+  only reading, as the game's do; it stands down while a mod patches how room types are set up
+  or checked, or brings room types, constraints or checks of its own. What is left (39–105 ms on a loaded machine)
+  is each critter's own update: moving between the cavities' lists (the old one's front removal
+  is a shift of the rest), its crowding effects and tags, the event that wakes it, and the
+  game's flood of the cavity.
+- `fast-closest-items`: each Bionic Duplicant's brain update scans every power bank on its worlds
+  (`ClosestPickupableSensor<T>.FindClosestPickupable`), checking each one and its path cost. An
+  item's work offsets are a subset of its offset table's first offsets, so its cell gives a lower
+  bound on its cost; whole piles that cannot beat the best are passed over. On the same colony,
+  in the same launch, the frame rate went from 68.5 to 78.7 fps (median pair ratio 1.13), more
+  than the time saved explains; take it as noise until repeated. Details:
+  [research/bionic-sensors-and-sweepers.md](research/bionic-sensors-and-sweepers.md).
+- `fast-arm-batches`: the job ran the sweepers 8 to a work item, and 8 sweepers beside big piles
+  held the main thread while the other threads idled. On Linux the same colony's update went
+  from 18.3 to 10.7 ms a run. Colonies whose sweepers have little in reach gain little.
 - `trim-anim-lists`: the batch groups' frame, frame element and symbol frame lists grew by
   doubling. On U60 with every DLC it cut 5,923 lists, 66.5 MB of unused slots, and c100's live
   managed heap at the load went from 8,251 to 8,186 MB (2026-11-03, Linux).

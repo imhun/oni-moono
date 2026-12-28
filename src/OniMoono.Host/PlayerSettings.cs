@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,9 +19,10 @@ namespace OniMoono.Host
     /// defaults, so a default that changes in an update (a new tweak among them) reaches every user
     /// who has not chosen otherwise:
     ///
-    ///     { "gameTweaks": { "brain-rate": true, "fast-jobs": false }, "splash": "moo", "frameStats": true, "logPaths": "full", "gpu": "discrete", "renderer": "opengl", "renderScale": 0.75,
-    ///       "dxgi": false, "stallRepeats": false, "updateCheck": false, "gc": "low-memory",
-    ///       "autoHdr": "on", "sandbox": "strict" }
+    ///     { "gameTweaks": { "brain-rate": true, "fast-jobs": false }, "splash": "moo", "frameStats": true, "logPaths": "full", "gpu": "discrete", "renderer": "opengl",
+    ///       "dxgi": false, "stallRepeats": false, "updateCheck": false, "modSafeMode": false, "gc": "low-memory",
+    ///       "gcPinning": "off", "autoHdr": "on", "darkTitleBar": false, "sandbox": "strict", "modUpdates": "manual",
+    ///       "pausedMods": ["1234567890"] }
     ///
     /// Tweaks no longer known (one removed in an update) are ignored and kept.
     internal sealed class PlayerSettings
@@ -38,8 +38,6 @@ namespace OniMoono.Host
         public string? Gpu;
         /// "auto", "vulkan" or "opengl" (OniMoono.Desktop.Renderers); null when not chosen.
         public string? Renderer;
-        /// 0.25 到 1.0：游戏内部渲染目标相对窗口的比例；未选择时为 null。
-        public float? RenderScale;
         /// Windows: presenting through DXGI (OniMoono.Desktop.Gl.DxgiTarget); null when not chosen.
         public bool? Dxgi;
         /// Windows, DXGI: repeats of the last picture while no frame comes
@@ -51,8 +49,16 @@ namespace OniMoono.Host
         public string? SmoothCameraMargin;
         /// The main menu's update check (UpdateCheck); null when not chosen.
         public bool? UpdateCheck;
+        /// The game's mod safe mode (OniMoono.GameTweaks.NoModSafeMode when off); null when not chosen.
+        public bool? ModSafeMode;
+        /// Windows: the game window's title bar dark (OniMoono.Desktop.Win32TitleBar); null when not chosen.
+        public bool? DarkTitleBar;
         /// "fast" or "low-memory" (GcMode); null when not chosen. OniMoono.exe reads it too.
         public string? Gc;
+        /// "on", "auto" or "off" (GcMode.PinningChoices); null when not chosen. OniMoono.exe reads it too.
+        public string? GcPinning;
+        /// Linux: the colony's memory on 2 MB pages (LargePages); null when not chosen.
+        public bool? LargePages;
         /// Windows: "follow", "on" or "off" (AutoHdr); null when not chosen.
         public string? AutoHdr;
         /// Windows: the sandbox's level the game asks for, "off", "relaxed", "standard" or
@@ -65,6 +71,12 @@ namespace OniMoono.Host
         /// The launcher's Update before Play (its Mods page): mods with updates are updated before
         /// the game starts; null when not chosen (off: opt-in).
         public bool? UpdateModsBeforePlay;
+        /// The launcher's Updates (its Mods page, ModHolds): "before-play" or "manual"; null for
+        /// In game, the original game's own updating, unless the older UpdateModsBeforePlay is
+        /// true (read as Before Play: ModHolds.ModeOf).
+        public string? ModUpdates;
+        /// The Workshop mods whose updates the player paused (ModHolds), by Workshop ID.
+        public readonly SortedSet<ulong> PausedMods = new();
         /// The launcher's "Download through" (System): a mirror's prefix for GitHub downloads of
         /// local mods (docs/LAUNCHER.md, "Mirrors"); null when not set.
         public string? GitHubMirror;
@@ -143,12 +155,6 @@ namespace OniMoono.Host
                 settings.Renderer = OniMoono.Desktop.Renderers.IsSettingsChoice(value) ? value
                     : throw new FormatException($"renderer \"{value}\" is not one of: {string.Join(", ", OniMoono.Desktop.Renderers.SettingsChoices)}");
             }
-            if (root["renderScale"] is JsonNode renderScale)
-            {
-                var value = renderScale.GetValue<float>();
-                settings.RenderScale = value is >= 0.25f and <= 1f ? value
-                    : throw new FormatException($"renderScale {value} is not between 0.25 and 1.0");
-            }
             if (root["dxgi"] is JsonNode dxgi) settings.Dxgi = dxgi.GetValue<bool>();
             if (root["smoothCamera"] is JsonNode asyncCamera) settings.AsyncCamera = asyncCamera.GetValue<bool>();
             if (root["smoothCameraMargin"] is JsonNode margin)
@@ -159,10 +165,21 @@ namespace OniMoono.Host
             }
             if (root["stallRepeats"] is JsonNode stallRepeats) settings.StallRepeats = stallRepeats.GetValue<bool>();
             if (root["updateCheck"] is JsonNode updateCheck) settings.UpdateCheck = updateCheck.GetValue<bool>();
+            // v2026.12.23.01 had it as the tweak no-mod-safe-mode.
+            if (settings.GameTweaks.Remove("no-mod-safe-mode", out var always) && always) settings.ModSafeMode = false;
+            if (root["modSafeMode"] is JsonNode modSafeMode) settings.ModSafeMode = modSafeMode.GetValue<bool>();
+            if (root["darkTitleBar"] is JsonNode darkTitleBar) settings.DarkTitleBar = darkTitleBar.GetValue<bool>();
             if (root["gc"] is JsonNode gc)
             {
                 var value = gc.GetValue<string>();
                 settings.Gc = GcMode.IsChoice(value) ? value : throw new FormatException($"gc \"{value}\" is not one of: {string.Join(", ", GcMode.Choices)}");
+            }
+            if (root["largePages"] is JsonNode largePages) settings.LargePages = largePages.GetValue<bool>();
+            if (root["gcPinning"] is JsonNode gcPinning)
+            {
+                var value = gcPinning.GetValue<string>();
+                settings.GcPinning = GcMode.IsPinningChoice(value) ? value
+                    : throw new FormatException($"gcPinning \"{value}\" is not one of: {string.Join(", ", GcMode.PinningChoices)}");
             }
             if (root["autoHdr"] is JsonNode autoHdr)
             {
@@ -182,6 +199,16 @@ namespace OniMoono.Host
             }
             if (root["launcher"] is JsonNode launcher) settings.Launcher = launcher.GetValue<bool>();
             if (root["updateModsBeforePlay"] is JsonNode updateMods) settings.UpdateModsBeforePlay = updateMods.GetValue<bool>();
+            if (root["modUpdates"] is JsonNode modUpdates)
+            {
+                var value = modUpdates.GetValue<string>();
+                settings.ModUpdates = ModHolds.IsName(value) ? value
+                    : throw new FormatException($"modUpdates \"{value}\" is not one of: {string.Join(", ", ModHolds.Names)}");
+            }
+            if (root["pausedMods"] is JsonArray paused)
+                foreach (var id in paused)
+                    if (id != null && ulong.TryParse(id.GetValueKind() == JsonValueKind.String ? id.GetValue<string>() : id.ToJsonString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var item) && item != 0)
+                        settings.PausedMods.Add(item);
             if (root["githubMirror"] is JsonNode mirror && mirror.GetValue<string>() is { Length: > 0 } prefix) settings.GitHubMirror = prefix;
             return settings;
         }
@@ -201,17 +228,22 @@ namespace OniMoono.Host
             if (LogPaths != null) root["logPaths"] = LogPaths;
             if (Gpu != null) root["gpu"] = Gpu;
             if (Renderer != null) root["renderer"] = Renderer;
-            if (RenderScale != null) root["renderScale"] = RenderScale;
             if (Dxgi != null) root["dxgi"] = Dxgi;
             if (AsyncCamera != null) root["smoothCamera"] = AsyncCamera;
             if (SmoothCameraMargin != null) root["smoothCameraMargin"] = SmoothCameraMargin;
             if (StallRepeats != null) root["stallRepeats"] = StallRepeats;
             if (UpdateCheck != null) root["updateCheck"] = UpdateCheck;
+            if (ModSafeMode != null) root["modSafeMode"] = ModSafeMode;
+            if (DarkTitleBar != null) root["darkTitleBar"] = DarkTitleBar;
             if (Gc != null) root["gc"] = Gc;
+            if (GcPinning != null) root["gcPinning"] = GcPinning;
+            if (LargePages != null) root["largePages"] = LargePages;
             if (AutoHdr != null) root["autoHdr"] = AutoHdr;
             if (Sandbox != null) root["sandbox"] = Sandbox;
             if (Launcher != null) root["launcher"] = Launcher;
             if (UpdateModsBeforePlay != null) root["updateModsBeforePlay"] = UpdateModsBeforePlay;
+            if (ModUpdates != null) root["modUpdates"] = ModUpdates;
+            if (PausedMods.Count > 0) root["pausedMods"] = new JsonArray(PausedMods.Select(id => (JsonNode)id.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray());
             if (GitHubMirror != null) root["githubMirror"] = GitHubMirror;
             return indented ? root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n" : root.ToJsonString();
         }
@@ -241,7 +273,7 @@ namespace OniMoono.Host
     /// settings file, then the command line. A command line naming any game tweak
     /// (`--game-tweak NAME|-NAME|all|exact|none`, repeatable) sets the whole set of tweaks for the
     /// run, as before the settings file existed; `--splash`, `--frame-stats`, `--log-paths`,
-    /// `--gpu`, `--dxgi`, `--stall-repeats`, `--gc` and `--auto-hdr` set theirs.
+    /// `--gpu`, `--dxgi`, `--stall-repeats`, `--gc`, `--gc-pinning` and `--auto-hdr` set theirs.
     internal sealed class EffectiveOptions
     {
         public readonly IReadOnlyList<string> AllTweaks;
@@ -268,13 +300,6 @@ namespace OniMoono.Host
         public const string DefaultRenderer = OniMoono.Desktop.Renderers.Auto;
         public string Renderer = DefaultRenderer;
         public OptionSource RendererSource;
-        /// 游戏内部渲染分辨率：其他平台使用原生分辨率，Intel macOS 使用实测均衡的 75%。
-        public const float NativeRenderScale = 1f, BalancedRenderScale = 0.75f, PerformanceRenderScale = 0.5f;
-        public static float DefaultRenderScaleFor(bool intelMac) => intelMac ? BalancedRenderScale : NativeRenderScale;
-        public static float DefaultRenderScale =>
-            DefaultRenderScaleFor(OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.X64);
-        public float RenderScale = DefaultRenderScale;
-        public OptionSource RenderScaleSource;
         /// Windows: present through DXGI (on unless chosen otherwise; it falls back to OpenGL's
         /// presentation by itself when it can't start).
         public const bool DefaultDxgi = true;
@@ -298,11 +323,26 @@ namespace OniMoono.Host
         public const bool DefaultUpdateCheck = true;
         public bool UpdateCheck = DefaultUpdateCheck;
         public OptionSource UpdateCheckSource;
+        public const bool DefaultModSafeMode = true;
+        public bool ModSafeMode = DefaultModSafeMode;
+        public OptionSource ModSafeModeSource;
+        public const bool DefaultDarkTitleBar = true;
+        public bool DarkTitleBar = DefaultDarkTitleBar;
+        public OptionSource DarkTitleBarSource;
         /// The garbage collection (GcMode) without a settings file or command line saying
         /// otherwise: fast (Server GC with DATAS).
         public const string DefaultGc = GcMode.Default;
         public string Gc = DefaultGc;
         public OptionSource GcSource;
+        /// Server GC's threads pinned to processors (GcMode.PinningChoices) without a settings
+        /// file or command line saying otherwise: auto, pinned except on a hybrid CPU.
+        public const string DefaultGcPinning = GcMode.DefaultPinning;
+        public string GcPinning = DefaultGcPinning;
+        public OptionSource GcPinningSource;
+        /// Linux: the colony's memory on 2 MB pages (off unless chosen otherwise).
+        public const bool DefaultLargePages = false;
+        public bool LargePages = DefaultLargePages;
+        public OptionSource LargePagesSource;
         /// Windows: Auto HDR on the executable (AutoHdr) without a settings file or command line
         /// saying otherwise: as Windows' own switch.
         public const string DefaultAutoHdr = OniMoono.Host.AutoHdr.Default;
@@ -333,25 +373,27 @@ namespace OniMoono.Host
         /// those that change what the game does, but the few on by default all the same).
         public static bool DefaultOn(string name, IReadOnlyCollection<string> offByDefault) => !offByDefault.Contains(name);
 
-        /// A tweak as the command line's `--game-tweak` values have it: on when named, or by `all`,
-        /// or by `exact` unless it changes behavior; `-NAME` leaves it out of `all` or `exact`;
+        /// A tweak as the command line's `--game-tweak` values have it: on when named, or by
+        /// `performance` or `all` unless it costs speed, or by `exact` unless it changes behavior
+        /// or costs speed; `-NAME` leaves it out of any of them;
         /// `none` turns on nothing (alone, it asks for the game without tweaks).
-        public static bool OnByCommandLine(IReadOnlyCollection<string> values, string name, IReadOnlyCollection<string> changing)
-            => !values.Contains("-" + name) && (values.Contains(name) || values.Contains("all") || values.Contains("exact") && !changing.Contains(name));
+        public static bool OnByCommandLine(IReadOnlyCollection<string> values, string name, IReadOnlyCollection<string> changing, IReadOnlyCollection<string>? costingSpeed = null)
+            => !values.Contains("-" + name) && (values.Contains(name)
+                || costingSpeed?.Contains(name) != true && (values.Contains("performance") || values.Contains("all") || values.Contains("exact") && !changing.Contains(name)));
 
         /// `changing`: the tweaks `exact` leaves out; `offByDefault`: those off without a choice
-        /// (null: `changing`).
+        /// (null: `changing`); `costingSpeed`: those `performance`, `all` and `exact` leave out.
         public static EffectiveOptions Resolve(IReadOnlyList<string> allTweaks, IReadOnlyCollection<string> changing,
             IReadOnlyList<string> commandLineTweaks, string? commandLineSplash, bool commandLineFrameStats, PlayerSettings file,
             string? commandLineLogPaths = null, string? commandLineGpu = null, string? commandLineRenderer = null, bool? commandLineDxgi = null,
             IReadOnlyCollection<string>? offByDefault = null, string? commandLineGc = null, bool? commandLineStallRepeats = null,
             string? commandLineAutoHdr = null, string? commandLineSandbox = null, bool? commandLineLauncher = null, bool? commandLineAsyncCamera = null,
-            string? commandLineSmoothCameraMargin = null, float? commandLineRenderScale = null)
+            string? commandLineSmoothCameraMargin = null, string? commandLineGcPinning = null, bool? commandLineLargePages = null, IReadOnlyCollection<string>? costingSpeed = null)
         {
             var options = new EffectiveOptions(allTweaks, commandLineTweaks);
             foreach (var name in allTweaks)
             {
-                if (commandLineTweaks.Count > 0) options.Tweaks[name] = (OnByCommandLine(commandLineTweaks, name, changing), OptionSource.CommandLine);
+                if (commandLineTweaks.Count > 0) options.Tweaks[name] = (OnByCommandLine(commandLineTweaks, name, changing, costingSpeed), OptionSource.CommandLine);
                 else if (file.GameTweaks.TryGetValue(name, out bool on)) options.Tweaks[name] = (on, OptionSource.SettingsFile);
                 else options.Tweaks[name] = (DefaultOn(name, offByDefault ?? changing), OptionSource.Default);
             }
@@ -367,8 +409,6 @@ namespace OniMoono.Host
             else if (file.Gpu != null) (options.Gpu, options.GpuSource) = (file.Gpu, OptionSource.SettingsFile);
             if (commandLineRenderer != null) (options.Renderer, options.RendererSource) = (commandLineRenderer, OptionSource.CommandLine);
             else if (file.Renderer != null) (options.Renderer, options.RendererSource) = (file.Renderer, OptionSource.SettingsFile);
-            if (commandLineRenderScale != null) (options.RenderScale, options.RenderScaleSource) = (commandLineRenderScale.Value, OptionSource.CommandLine);
-            else if (file.RenderScale != null) (options.RenderScale, options.RenderScaleSource) = (file.RenderScale.Value, OptionSource.SettingsFile);
             if (commandLineDxgi != null) (options.Dxgi, options.DxgiSource) = (commandLineDxgi.Value, OptionSource.CommandLine);
             else if (file.Dxgi != null) (options.Dxgi, options.DxgiSource) = (file.Dxgi.Value, OptionSource.SettingsFile);
             if (commandLineAsyncCamera != null) (options.AsyncCamera, options.AsyncCameraSource) = (commandLineAsyncCamera.Value, OptionSource.CommandLine);
@@ -378,8 +418,14 @@ namespace OniMoono.Host
             if (commandLineStallRepeats != null) (options.StallRepeats, options.StallRepeatsSource) = (commandLineStallRepeats.Value, OptionSource.CommandLine);
             else if (file.StallRepeats != null) (options.StallRepeats, options.StallRepeatsSource) = (file.StallRepeats.Value, OptionSource.SettingsFile);
             if (file.UpdateCheck != null) (options.UpdateCheck, options.UpdateCheckSource) = (file.UpdateCheck.Value, OptionSource.SettingsFile);
+            if (file.ModSafeMode != null) (options.ModSafeMode, options.ModSafeModeSource) = (file.ModSafeMode.Value, OptionSource.SettingsFile);
+            if (file.DarkTitleBar != null) (options.DarkTitleBar, options.DarkTitleBarSource) = (file.DarkTitleBar.Value, OptionSource.SettingsFile);
             if (commandLineGc != null) (options.Gc, options.GcSource) = (commandLineGc, OptionSource.CommandLine);
             else if (file.Gc != null) (options.Gc, options.GcSource) = (file.Gc, OptionSource.SettingsFile);
+            if (commandLineGcPinning != null) (options.GcPinning, options.GcPinningSource) = (commandLineGcPinning, OptionSource.CommandLine);
+            else if (file.GcPinning != null) (options.GcPinning, options.GcPinningSource) = (file.GcPinning, OptionSource.SettingsFile);
+            if (commandLineLargePages != null) (options.LargePages, options.LargePagesSource) = (commandLineLargePages.Value, OptionSource.CommandLine);
+            else if (file.LargePages != null) (options.LargePages, options.LargePagesSource) = (file.LargePages.Value, OptionSource.SettingsFile);
             if (commandLineAutoHdr != null) (options.AutoHdr, options.AutoHdrSource) = (commandLineAutoHdr, OptionSource.CommandLine);
             else if (file.AutoHdr != null) (options.AutoHdr, options.AutoHdrSource) = (file.AutoHdr, OptionSource.SettingsFile);
             if (commandLineSandbox != null) (options.Sandbox, options.SandboxSource) = (commandLineSandbox, OptionSource.CommandLine);
@@ -397,17 +443,17 @@ namespace OniMoono.Host
         public static PlayerSettings Apply(PlayerSettings file, IReadOnlyCollection<string> offByDefault,
             IReadOnlyDictionary<string, bool> tweaks, bool? splashMoo, bool? frameStats, bool? hideLogPaths = null, string? gpu = null, string? renderer = null,
             bool? dxgi = null, bool? updateCheck = null, string? gc = null, bool? stallRepeats = null, string? autoHdr = null, string? sandbox = null,
-            string runningSandbox = DefaultSandbox, bool? launcher = null, bool? asyncCamera = null, string? smoothCameraMargin = null,
-            float? renderScale = null)
+            string runningSandbox = DefaultSandbox, bool? launcher = null, bool? asyncCamera = null, string? smoothCameraMargin = null, string? gcPinning = null,
+            bool? largePages = null, bool? modSafeMode = null, bool? darkTitleBar = null)
         {
             var result = new PlayerSettings
             {
-                Splash = file.Splash, FrameStats = file.FrameStats, LogPaths = file.LogPaths, Gpu = file.Gpu, Renderer = file.Renderer,
-                RenderScale = file.RenderScale, Dxgi = file.Dxgi, AsyncCamera = file.AsyncCamera, SmoothCameraMargin = file.SmoothCameraMargin,
-                StallRepeats = file.StallRepeats, UpdateCheck = file.UpdateCheck, Gc = file.Gc, AutoHdr = file.AutoHdr,
+                Splash = file.Splash, FrameStats = file.FrameStats, LogPaths = file.LogPaths, Gpu = file.Gpu, Renderer = file.Renderer, Dxgi = file.Dxgi,
+                AsyncCamera = file.AsyncCamera, SmoothCameraMargin = file.SmoothCameraMargin, StallRepeats = file.StallRepeats, UpdateCheck = file.UpdateCheck, ModSafeMode = file.ModSafeMode, DarkTitleBar = file.DarkTitleBar, Gc = file.Gc, GcPinning = file.GcPinning, LargePages = file.LargePages, AutoHdr = file.AutoHdr,
                 Sandbox = file.Sandbox, Launcher = file.Launcher, UpdateModsBeforePlay = file.UpdateModsBeforePlay,
-                GitHubMirror = file.GitHubMirror,
+                GitHubMirror = file.GitHubMirror, ModUpdates = file.ModUpdates,
             };
+            result.PausedMods.UnionWith(file.PausedMods);
             foreach (var (name, on) in file.GameTweaks) result.GameTweaks[name] = on;
             foreach (var (name, on) in tweaks)
             {
@@ -419,13 +465,16 @@ namespace OniMoono.Host
             if (hideLogPaths != null) result.LogPaths = (hideLogPaths.Value ? "hidden" : "full") is var logPaths && logPaths == DefaultLogPaths ? null : logPaths;
             if (gpu != null) result.Gpu = gpu == DefaultGpu ? null : gpu;
             if (renderer != null) result.Renderer = renderer == DefaultRenderer ? null : renderer;
-            if (renderScale != null) result.RenderScale = renderScale == DefaultRenderScale ? null : renderScale;
             if (dxgi != null) result.Dxgi = dxgi == DefaultDxgi ? null : dxgi;
             if (asyncCamera != null) result.AsyncCamera = asyncCamera == DefaultAsyncCamera ? null : asyncCamera;
             if (smoothCameraMargin != null) result.SmoothCameraMargin = smoothCameraMargin == DefaultSmoothCameraMargin ? null : smoothCameraMargin;
             if (stallRepeats != null) result.StallRepeats = stallRepeats == DefaultStallRepeats ? null : stallRepeats;
             if (updateCheck != null) result.UpdateCheck = updateCheck == DefaultUpdateCheck ? null : updateCheck;
+            if (modSafeMode != null) result.ModSafeMode = modSafeMode == DefaultModSafeMode ? null : modSafeMode;
+            if (darkTitleBar != null) result.DarkTitleBar = darkTitleBar == DefaultDarkTitleBar ? null : darkTitleBar;
             if (gc != null) result.Gc = gc == DefaultGc ? null : gc;
+            if (gcPinning != null) result.GcPinning = gcPinning == DefaultGcPinning ? null : gcPinning;
+            if (largePages != null) result.LargePages = largePages == DefaultLargePages ? null : largePages;
             if (autoHdr != null) result.AutoHdr = autoHdr == DefaultAutoHdr ? null : autoHdr;
             // A request to the launcher: a level other than the one this run has; choosing that one
             // again takes the request back.
@@ -460,14 +509,17 @@ namespace OniMoono.Host
             yield return $"log paths {LogPaths} ({From(LogPathsSource)})";
             yield return $"gpu {Gpu} ({From(GpuSource)})";
             yield return $"renderer {Renderer} ({From(RendererSource)})";
-            yield return $"render scale {RenderScale:0.##} ({From(RenderScaleSource)})";
             yield return $"dxgi {(Dxgi ? "on" : "off")} ({From(DxgiSource)})";
             yield return $"smooth camera {(AsyncCamera ? "on" : "off")} ({From(AsyncCameraSource)})";
             yield return $"smooth camera margin {SmoothCameraMargin} ({From(SmoothCameraMarginSource)})";
             yield return $"stall repeats {(StallRepeats ? "on" : "off")} ({From(StallRepeatsSource)})";
             yield return $"update check {(UpdateCheck ? "on" : "off")} ({From(UpdateCheckSource)})";
+            yield return $"mod safe mode {(ModSafeMode ? "on" : "off")} ({From(ModSafeModeSource)})";
             yield return $"gc {Gc} ({From(GcSource)})";
+            yield return $"gc pinning {GcPinning} ({From(GcPinningSource)})";
+            if (OperatingSystem.IsLinux()) yield return $"large pages {(LargePages ? "on" : "off")} ({From(LargePagesSource)})";
             yield return $"auto hdr {AutoHdr} ({From(AutoHdrSource)})";
+            if (OperatingSystem.IsWindows()) yield return $"dark title bar {(DarkTitleBar ? "on" : "off")} ({From(DarkTitleBarSource)})";
             if (OperatingSystem.IsWindows()) yield return $"sandbox {Sandbox} ({From(SandboxSource)})";
             yield return $"launcher {(Launcher ? "on" : "off")} ({From(LauncherSource)})";
         }

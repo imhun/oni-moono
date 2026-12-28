@@ -81,7 +81,8 @@ namespace OniMoono.Desktop.Metal
     /// Its main-thread side is the other devices': GlDrawRecorder records each draw and GlWorker
     /// hands frames to the device thread, which alone encodes into the device's one command
     /// queue (IResourceWork for the resources). Each frame is one command buffer, committed at
-    /// Present; a readback commits it early and waits. Uploads are blits in the command buffer's
+    /// Present; a readback commits it early and waits, and a frame of more passes than
+    /// MetalEncoderBudget allows goes on in another. Uploads are blits in the command buffer's
     /// order, so a draw recorded before an upload reads the texture as it was (OpenGL's
     /// semantics, which Metal does not give a CPU write); a mesh upload is a new buffer (the
     /// command buffer keeps the old one while it runs). A draw's constant blocks that changed are
@@ -126,6 +127,10 @@ namespace OniMoono.Desktop.Metal
             Device = Mtl.MTLCreateSystemDefaultDevice();
             if (Device == 0) throw new InvalidOperationException("MTLCreateSystemDefaultDevice returned no device");
             MetalPrograms.Refusals = refusals;
+            // Before any program is built: the probe edits the Duplicants' fragment programs and
+            // compiles them (MetalPrograms.HumanProbe).
+            var device = Device;
+            Gl.HumanAtlases.Decide(true, null, shader => MetalPrograms.HumanProbe(shader, device));
             using (Pool())
             {
                 Name = ObjC.String(Send(Device, S.name)) ?? "Metal device";
@@ -230,6 +235,8 @@ namespace OniMoono.Desktop.Metal
 
         /// Unity's Metal programs cannot take CaptureTiles' changes (as Direct3D 11's).
         public override bool CaptureTileShaders => false;
+
+        public override int MaxHumanAtlases => Gl.HumanAtlases.Atlases(null);
 
         public override long FailedCommands => System.Threading.Interlocked.Read(ref failedCommands) + refusals.Failures + (lost != null ? 1 : 0);
 
@@ -346,28 +353,19 @@ namespace OniMoono.Desktop.Metal
             return recorder.Record(program, recorder.StateOf(pass), inputs, worker.Arena);
         }
 
-        /// GL.Begin geometry, interleaved as VkDevice.DrawImmediate writes it (position, color,
-        /// eight texture coordinates), quads as two triangles each.
-        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<ImmediateVertex> vertices, Matrix4x4 modelView, Matrix4x4 projection)
+        /// GL.Begin geometry in the frame's arena, widened to the interleaved layout VkDevice
+        /// streams (position, color, eight texture coordinates) as it is staged; quads as two
+        /// triangles each.
+        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<float> data, bool compact, Matrix4x4 modelView, Matrix4x4 projection)
         {
-            if (vertices.Length == 0) return;
+            int count = data.Length / (compact ? ImmediateVertex.CompactFloats : ImmediateVertex.Floats);
+            if (count == 0) return;
             var recorded = RecordPass(modelView, Matrix4x4.identity, projection);
             if (recorded == null) return;
-            const int floats = Vulkan.VkPipelines.ImmediateStride / 4;
-            var data = new float[vertices.Length * floats];
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                var v = vertices[i];
-                int o = i * floats;
-                data[o] = v.Position.x; data[o + 1] = v.Position.y; data[o + 2] = v.Position.z;
-                data[o + 3] = v.Color.r; data[o + 4] = v.Color.g; data[o + 5] = v.Color.b; data[o + 6] = v.Color.a;
-                Uv(data, o, 0, v.Uv0); Uv(data, o, 1, v.Uv1); Uv(data, o, 2, v.Uv2); Uv(data, o, 3, v.Uv3);
-                Uv(data, o, 4, v.Uv4); Uv(data, o, 5, v.Uv5); Uv(data, o, 6, v.Uv6); Uv(data, o, 7, v.Uv7);
-            }
             int[] indices = null;
             if (primitive == ImmediatePrimitive.Quads)
             {
-                int quads = vertices.Length / 4;
+                int quads = count / 4;
                 if (quads == 0) return;
                 indices = new int[quads * 6];
                 for (int q = 0; q < quads; q++)
@@ -376,17 +374,9 @@ namespace OniMoono.Desktop.Metal
                     indices.AsSpan(q * 6, 6).SetValues(b, b + 1, b + 2, b, b + 2, b + 3);
                 }
             }
-            int count = vertices.Length;
-            worker.Post(() => ExecuteImmediate(recorded, primitive, data, count, indices));
-        }
-
-        static void Uv(float[] data, int vertex, int set, Vector4 uv)
-        {
-            int at = vertex + 7 + set * 4;
-            data[at] = uv.x;
-            data[at + 1] = uv.y;
-            data[at + 2] = uv.z;
-            data[at + 3] = uv.w;
+            var (array, at) = worker.Arena.Floats(data.Length);
+            data.CopyTo(array.AsSpan(at, data.Length));
+            worker.Post(() => ExecuteImmediate(recorded, primitive, array, at, compact, count, indices));
         }
 
         public override void DrawMeshNow(MeshNative mesh, int subMesh, Matrix4x4 objectToWorld, Matrix4x4 view, Matrix4x4 projection)
@@ -522,7 +512,8 @@ namespace OniMoono.Desktop.Metal
                           + $"constant blocks set {boundBytes.Set / n}, unchanged {boundBytes.Unchanged / n}, pipelines {pipelinesMade}, programs {livePrograms.Count}, "
                           + $"textures {liveTextures.Count}, meshes {liveMeshes.Count}, texture uploads of changed rows {partialUploads / (double)n:F1}, unchanged {unchangedUploads / (double)n:F1}, ")
                           + traffic.Take(n) + string.Create(CultureInfo.InvariantCulture, $", multisampled textures {MultisampledTextures()}, passes kept for the same target {passesKept / (double)n:F1}, depth clears drawn {clearsDrawn / (double)n:F1}, clears deferred {clearsDeferred / (double)n:F1} ({deferredClearsDrawn / (double)n:F1} taken); since start: libraries compiled {MetalPrograms.Compiled} "
-                          + $"({MetalPrograms.CompileTicks * 1000 / System.Diagnostics.Stopwatch.Frequency} ms), pipelines made {pipelinesMade} ({MetalTimings.PipelineTicksTotal * 1000 / System.Diagnostics.Stopwatch.Frequency} ms)");
+                          + $"({MetalPrograms.CompileTicks * 1000 / System.Diagnostics.Stopwatch.Frequency} ms), pipelines made {pipelinesMade} ({MetalTimings.PipelineTicksTotal * 1000 / System.Diagnostics.Stopwatch.Frequency} ms), "
+                          + $"most passes in a frame {encoderBudget.MostInFrame}, in one command buffer {encoderBudget.MostInBuffer}, command buffers committed full {encoderBudget.Splits}");
             draws = passes = blits = uploadBreaks = passesKept = clearsDrawn = clearsDeferred = deferredClearsDrawn = 0;
             boundBytes.Set = boundBytes.Unchanged = 0;
             partialUploads = unchangedUploads = 0;

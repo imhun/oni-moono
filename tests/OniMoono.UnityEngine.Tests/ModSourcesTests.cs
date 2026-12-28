@@ -383,6 +383,83 @@ namespace OniMoono.Tests
             Assert.DoesNotContain(Path.Combine(dir, "mods"), versions.Root);
         }
 
+        [Theory]
+        [InlineData(0, "1.4,1.2,1.1")]
+        [InlineData(1, "1.4,1.3,1.1")]
+        [InlineData(2, "1.4,1.3,1.2")]
+        public void ARollBackDropsNoOtherKeptCopy(int to, string left)
+        {
+            var versions = new ModVersions(dir);
+            var mod = new InstalledMod { Key = "Local/M" };
+            string At(int v)
+            {
+                mod.Version = "1." + v;
+                return ModFolderWith("M", ("mod_info.yaml", $"version: 1.{v}\n"), ("M.dll", "code " + v));
+            }
+            for (int v = 1; v <= 3; v++) versions.KeepCurrent(mod, At(v));
+            var folder = At(4);
+            // One that fails (a zip that can't be read) leaves every zip.
+            var zip = versions.ZipOf("Local/M", mod.Kept[to].Sha256);
+            var bytes = File.ReadAllBytes(zip);
+            File.WriteAllText(zip, "no zip");
+            var before = mod.Kept.ToList();
+            Assert.NotNull(versions.SwapKept(mod, folder, mod.Kept[to]));
+            Assert.All(before, k => Assert.True(File.Exists(versions.ZipOf("Local/M", k.Sha256))));
+            File.WriteAllBytes(zip, bytes);
+            mod.Kept.Clear();
+            mod.Kept.AddRange(before);
+
+            Assert.Null(versions.SwapKept(mod, folder, mod.Kept[to]));
+            Assert.Equal("code " + (3 - to), File.ReadAllText(Path.Combine(folder, "M.dll")));
+            Assert.Equal(left.Split(','), mod.Kept.Select(k => k.Version));
+            Assert.All(mod.Kept, k => Assert.True(File.Exists(versions.ZipOf("Local/M", k.Sha256))));
+            Assert.Equal(3, Directory.GetFiles(versions.FolderOf("Local/M"), "*.zip").Length);
+        }
+
+        [Fact]
+        public void AKeptCopyIsDeletedWithItsEntry()
+        {
+            var versions = new ModVersions(dir);
+            var mod = new InstalledMod { Key = "Local/M", Version = "1.4" };
+            for (int v = 1; v <= 3; v++)
+            {
+                mod.Version = "1." + v;
+                versions.KeepCurrent(mod, ModFolderWith("M", ("M.dll", "code " + v)));
+            }
+            ModHistory.Put(versions.RecordsPath, mod);
+            var gone = mod.Kept[1].Sha256;
+            Assert.Null(versions.DeleteKept("Local/M", gone));
+            Assert.False(File.Exists(versions.ZipOf("Local/M", gone)));
+            Assert.Equal(["1.3", "1.1"], ModHistory.Read(versions.RecordsPath)["Local/M"].Kept.Select(k => k.Version));
+            // A zip deleted by hand: its entry goes too.
+            var byHand = mod.Kept[2].Sha256;
+            File.Delete(versions.ZipOf("Local/M", byHand));
+            Assert.Null(versions.DeleteKept("Local/M", byHand));
+            Assert.Equal(["1.3"], ModHistory.Read(versions.RecordsPath)["Local/M"].Kept.Select(k => k.Version));
+        }
+
+        [Fact]
+        public void AModsLogsDontMakeAnotherKeptCopy()
+        {
+            var versions = new ModVersions(dir);
+            var mod = new InstalledMod { Key = "Local/M" };
+            foreach (var log in new[] { "one", "two", "three" })
+                versions.KeepCurrent(mod, ModFolderWith("M", ("mod_info.yaml", "version: 1.1\n"), ("M.dll", "code"), ("config.json", "{}"), ("M.log", log), ("logs/a.txt", log), ("Log.txt", log)));
+            var kept = Assert.Single(mod.Kept);
+            var zip = Assert.Single(Directory.GetFiles(versions.FolderOf("Local/M"), "*.zip"));
+            Assert.Equal(kept.Sha256, OniMoono.Mods.ModRecords.ContentHash(zip));
+            using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+                Assert.Equal(["M.dll", "config.json", "mod_info.yaml"], z.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal));
+            // A changed setting or DLL is another copy.
+            versions.KeepCurrent(mod, ModFolderWith("M", ("mod_info.yaml", "version: 1.1\n"), ("M.dll", "code"), ("config.json", "{ }")));
+            versions.KeepCurrent(mod, ModFolderWith("M", ("mod_info.yaml", "version: 1.1\n"), ("M.dll", "code 2"), ("config.json", "{ }")));
+            Assert.Equal(3, mod.Kept.Count);
+            // What the game loads is never a log.
+            Assert.False(ModVersions.IsLog("logs/M.dll"));
+            Assert.False(ModVersions.IsLog("strings/logs/a.txt"));
+            Assert.False(ModVersions.IsLog("changelog.txt"));
+        }
+
         [Fact]
         public void ASwapCarriesOverConfigFilesButNoOldCode()
         {

@@ -108,21 +108,12 @@ namespace OniMoono.Engine.Platform
         {
             var platform = PlatformServices.Current;
             if (platform == null || !platform.HasDisplay || ProjectDefaults() is not { } defaults) return;
-            var (recordedWidth, recordedHeight) = RecordedSize(platform.FullScreenMode,
-                width > 0 ? width : platform.FramebufferWidth, height > 0 ? height : platform.FramebufferHeight,
-                platform.WindowFramebufferWidth, platform.WindowFramebufferHeight);
-            Record(defaults, platform.FullScreenMode, recordedWidth, recordedHeight, platform.DesktopMode);
+            Record(defaults, platform.FullScreenMode, width > 0 ? width : platform.FramebufferWidth, height > 0 ? height : platform.FramebufferHeight, platform.DesktopMode);
             if (platform.MovedWindowPosition is var (x, y))
             {
                 Set(PositionXKey, x);
                 Set(PositionYKey, y);
             }
         }
-
-        /// 窗口模式保存原生窗口尺寸，避免 render scale 每次启动都把保存的分辨率继续缩小；
-        /// 全屏模式保存游戏请求的渲染尺寸。
-        internal static (int Width, int Height) RecordedSize(FullScreenMode mode,
-            int renderingWidth, int renderingHeight, int windowWidth, int windowHeight)
-            => mode == FullScreenMode.Windowed ? (windowWidth, windowHeight) : (renderingWidth, renderingHeight);
     }
 }

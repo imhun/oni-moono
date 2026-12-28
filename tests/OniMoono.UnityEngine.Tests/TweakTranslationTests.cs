@@ -54,7 +54,7 @@ namespace OniMoono.Tests
         [Fact]
         public void ScreenLabelsAreTheCatalogs()
         {
-            var source = string.Join("\n", new[] { "MoonoTweaksMenu.cs", "UpdateBadge.cs", "UpdatedDialog.cs", "OverlapBadge.cs", "FailedLoadDialog.cs", "GitHubDialogs.cs" }
+            var source = string.Join("\n", new[] { "MoonoTweaksMenu.cs", "UpdateBadge.cs", "UpdatedDialog.cs", "OverlapBadge.cs", "FailedLoadDialog.cs", "SoundFallback.cs", "GitHubDialogs.cs" }
                 .Select(f => File.ReadAllText(Path.Combine(Translations(), "..", "src", "OniMoono.GameTweaks", f))));
             var asked = new HashSet<string>(StringComparer.Ordinal);
             // The rows' overlap lines name their labels in ModOverlapsCore (`ui(reason)`).
@@ -71,7 +71,8 @@ namespace OniMoono.Tests
         }
 
         /// The strings the launcher asks for (`L("NAME")`, `LauncherText.T("NAME")` and Reach's
-        /// `"REACH_…"` in src/OniMoono.Host/Launcher) are LauncherText's, and it has no others.
+        /// `"REACH_…"` in src/OniMoono.Host/Launcher, and the game data folder move's reasons,
+        /// `P("NAME")` in Launch/DataFolderMove.cs) are LauncherText's, and it has no others.
         [Fact]
         public void LauncherStringsAreTheCatalogs()
         {
@@ -79,6 +80,9 @@ namespace OniMoono.Tests
             var source = string.Join("\n", Directory.GetFiles(dir, "*.cs").Select(File.ReadAllText));
             var asked = Regex.Matches(source, @"(?:\bL|\bLauncherText\.T|\bT)\(""([A-Z_]+)""|""(REACH_[A-Z_]+)""")
                 .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).ToHashSet(StringComparer.Ordinal);
+            var move = File.ReadAllText(Path.Combine(dir, "..", "Launch", "DataFolderMove.cs"));
+            foreach (Match m in Regex.Matches(move, @"\bP\(""([A-Z_]+)"""))
+                asked.Add(m.Groups[1].Value);
             var names = OniMoono.Host.Launcher.LauncherText.All.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
             Assert.Equal(names.Count, OniMoono.Host.Launcher.LauncherText.All.Length);
             Assert.Empty(asked.Except(names));
@@ -102,7 +106,7 @@ namespace OniMoono.Tests
             Assert.Equal(("This version can't be installed for your game.", false), VersionsText.Failure("Refused"));
             Assert.Equal(("Moono could not be updated.", true), VersionsText.Failure("SomethingNew"));
             Assert.Equal("Details: 404", VersionsText.Details("404"));
-            // GitHubUpdate.Versions' rows: [version, date, labels, game update, size, choosable, notes].
+            // GitHubUpdate.Versions' rows: [version, date, labels, game update, size, choosable, notes, why not].
             string[] playing = ["2026.12.05.01", "", "playing,installed", "U60", "", "1", ""];
             string[] latest = ["2026.12.20.01", "", "latest", "U60", "8", "1", ""];
             string[] other = ["2026.11.19.03", "", "", "U59", "8", "0", ""];
@@ -112,6 +116,14 @@ namespace OniMoono.Tests
             Assert.False(VersionsText.CanUse(playing, null));
             Assert.True(VersionsText.CanUse(latest, null));
             Assert.False(VersionsText.CanUse(other, null));
+            // Older than the game data folder setting while it isn't the default (#210): grayed, and why.
+            string[] older = ["2026.12.01.01", "", "installed", "U60", "", "0", "", "data-folder"];
+            Assert.Equal(["installed", "needs the Default game data folder"], VersionsText.Tags(older));
+            Assert.True(VersionsText.DataFolderBlocked(older));
+            Assert.False(VersionsText.DataFolderBlocked(other));
+            Assert.False(VersionsText.CanUse(older, null));
+            Assert.Equal("Set the game data folder back to Default to use this version.", VersionsText.DataFolderWhy());
+            Assert.Equal(("Set the game data folder back to Default to use this version.", false), VersionsText.Failure("DataFolder"));
             // Once a switch to latest finished: that one can't be chosen again, the one playing can.
             Assert.False(VersionsText.CanUse(latest, "2026.12.20.01"));
             Assert.True(VersionsText.CanUse(playing, "2026.12.20.01"));

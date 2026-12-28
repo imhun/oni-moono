@@ -2,13 +2,13 @@
 
 This document fixes the shape of the system: what we replace, what we keep, how the pieces
 fit, and the rules each piece follows. `docs/PLAN.md` sequences the work. The evidence behind
-every decision is in `docs/research/` (`assets.md`, `unity-usage.md`, `runtime.md`,
-`brutal-api.md`); section references like *usage §1.3* point there.
+every decision is in `docs/research/` (`assets.md`, `unity-usage.md`,
+`runtime.md`); section references like *usage §1.3* point there.
 
 ## 1. Goal and boundary
 
 Run Oxygen Not Included's **original, unmodified** managed code and data on stock .NET 10
-CoreCLR, with Unity's engine replaced by our own implementation built on BRUTAL.
+CoreCLR, with Unity's engine replaced by our own implementation.
 
 **What "the Unity layer" is.** Unity ships a game as three things:
 
@@ -51,7 +51,8 @@ OniMoono.Host (exe OniMoono)             entry point; ALC setup; main loop; CLI 
  │     │                                  framebuffers; Unity shader-blob runtime. No engine types.
  │     ├─ OniMoono.Desktop.dll           GLFW window, GL context, input events, clipboard, cursors,
  │     │                                  display modes, timing.
- │     └─ BRUTAL packages                 Ahwoo.BRUTAL.{Core,Glfw,OpenGl,Numerics,Stb,…}
+ │     └─ native libraries                GLFW, FreeType, SDL, shaderc, VMA, stb: built from source
+ │                                        (OniMoono.NativeLibs)
  └─ game assemblies from Managed/ (unmodified on disk)
 ```
 
@@ -92,7 +93,7 @@ as the player does.
 **Native libraries.** A per-assembly `SetDllImportResolver` (`GamePlugins`) maps the game's
 `DllImport` names (`SimDLL`, `fmodstudio`, `resonanceaudio`, `steam_api`, `cimgui`, …) to
 `OxygenNotIncluded_Data/Plugins/lib*.so` (Windows: `Plugins/x86_64/*.dll`). It is set on every
-assembly but the framework's and BRUTAL's, so the game's file binds before the runtime's own
+assembly but the framework's, so the game's file binds before the runtime's own
 probing, as in Unity's player.
 
 - **Why not `ResolvingUnmanagedDll` alone.** The runtime's probing looks in the importing
@@ -102,10 +103,8 @@ probing, as in Unity's player.
   search bound in place of the game's, and Steam never initialized.
 - **`ResolvingUnmanagedDll` remains** for what the resolver leaves (a plugin missing or not
   loading: D59's messages).
-- **BRUTAL** installs its own per-assembly resolvers. We never call `SetDllImportResolver` on
-  BRUTAL assemblies.
-- **Vulkan.** Brutal.Vulkan loads the system's loader itself: `libvulkan.so.1` first on Linux
-  (then `vulkan`, the -dev package's `libvulkan.so`), `vulkan-1` on Windows.
+- **Vulkan.** `VulkanLoader` loads the system's loader itself: `libvulkan.so.1` first on Linux
+  (then the -dev package's `libvulkan.so`), System32's `vulkan-1.dll` on Windows.
   `VkContext.LoaderPresent` looks for it first, so a machine without one falls back to OpenGL
   with the loader named in the log.
 
@@ -210,7 +209,7 @@ C only), so a crash in native code can be recorded and shown (§7, "Native crash
   own libraries needed, no RPATH or RUNPATH, no C++ runtime or libgcc_s, immediate binding, a
   non-executable stack, and exactly the exports the player looks up.
 - **Size.** About 510 KB, 330 KB of it the crash window's fonts, icon and picture. SDL 3 and
-  SDL3_ttf (BRUTAL's `Ahwoo.BRUTAL.Sdl.Native` and `Sdl.Ttf.Native`, 4.2 and 2.4 MB) go beside
+  SDL3_ttf (`scripts/build-native-libs-unix.sh`) go beside
   it, loaded only by the crash window.
 
 **The macOS executable.** On macOS `OniMoono` is our own as well: `host_linux.c` with macOS
@@ -224,11 +223,12 @@ branches and `crash_mac.c` (§7, "On macOS"), built with clang.
   the run home or HOME. No `ONI_AFFINITY` (macOS has no affinity masks).
 - **Exports.** The crash records' functions and `moono_crash_hang_slot`, the only exported
   symbols (`exports_mac.list`).
-- **Build.** `build-mac.sh` (arm64, macOS 15, BRUTAL's minimum; the linker's ad-hoc signature),
+- **Build.** `build-mac.sh` (arm64, for macOS 15 and later; the linker's ad-hoc signature),
   through `scripts/build-native-host-mac.sh` on a Mac, which checks the Mach-O file (arm64, the
-  five exports, only system libraries) and puts BRUTAL's `libSDL3.0.dylib` and
+  exports, only system libraries) and puts our `libSDL3.0.dylib` and
   `libSDL3_ttf.0.dylib` beside it. An osx-arm64 build or publish copies
-  `out/native/mac/OniMoono` over the apphost when it is there, and the two SDL libraries always.
+  `out/native/mac/OniMoono` over the apphost when it is there; the native libraries come from
+  `NativeLibs.props`, on a Mac alone (published from Linux, it has none).
   The fonts, icon and picture are in it through `fonts_mac.c` (`.incbin`, as `fonts_linux.S`).
   CI: `.github/workflows/macos-native.yml`.
 
@@ -382,7 +382,7 @@ and .NET 10 ships out-of-band. The host restores them the way .NET documents for
 - **The game's Harmony is adjusted** where patches would run differently on CoreCLR (D12–D14,
   D17–D21, D33, D34, D43, D65).
 - **Mods' assemblies are rewritten as they load** where their IL relies on Mono (D11, D22, D23,
-  D27–D32, D40, D42, D47, D50, D51, D57).
+  D27–D32, D40, D42, D47, D50, D51, D57, D76).
 
 No other game IL is touched.
 
@@ -440,7 +440,8 @@ game or mod code can notice. Each says how it is resolved, or why it is kept.
   that one call with Mono's algorithm (`OniMoono.Engine.MonoStringHash`, the .NET Framework
   64-bit hash, checked against the original player with tools/UnityProbe). Stamps are then
   stable and equal to the original player's, so `mods.json` works in both players. Game code's
-  other `GetHashCode` calls stay randomized, and none of them is persisted. A `mods.json`
+  other `GetHashCode` calls stay randomized, and none of them is persisted. Mods' string hashes
+  are Mono's (D76). A `mods.json`
   written before the patch carries random stamps: each local mod asks for a restart once and has
   to be re-enabled once.
 - **D4 `Thread.Abort`** throws on CoreCLR. It is reached during play too, not only at shutdown
@@ -965,8 +966,8 @@ game or mod code can notice. Each says how it is resolved, or why it is kept.
   and then its own `close(fd)` once more). The second close fails harmlessly unless another
   thread opened a file in between and was given the same descriptor number: that file loses its
   descriptor. The host makes its first patches on another thread while the main thread opens the
-  window, and a QA run's main thread failed to load Microsoft.Extensions.ObjectPool
-  (FileNotFoundException in GLFW's type initializer, through BRUTAL's logging). Three threads
+  window, and a QA run's main thread failed to load an assembly
+  (FileNotFoundException). Three threads
   opening and reading a file in a loop while the patches go in lost a descriptor (EBADF) in 15 of
   56 starts, each within 6 ms of the helper's last write; none did with the fix, in 40. Mono's
   own path closes the descriptor once, before reopening the file by name. **Resolved in** `MonoModHelperDrop`, in `MonoConversions`' pass (D29) over the game's
@@ -1158,8 +1159,35 @@ game or mod code can notice. Each says how it is resolved, or why it is kept.
 - **D36 Log size.** Unity's `Player.log` has no cap, and a mod throwing on every frame filled one
   player's log to 2 GB (issue #15). Kept on purpose: the engine's log (`CappedLogFile`) keeps its
   first 20 MB as written and, past them, only the last 20 MB or so, behind a banner of dashes
-  saying how many bytes were cut there; the file stays under about 60 MB. `ONI_LOG_FULL=1`
-  turns the cap off.
+  saying how many bytes were cut there; the file stays under about 60 MB. A single line keeps
+  its first 64 KB and a marker saying how many characters were left out, as a mod's 308 MB save
+  string, logged whole by the game, hung the main thread (crash-repo #2). `ONI_LOG_FULL=1`
+  turns both caps off.
+- **D75 Repeated log lines.** Unity's `Player.log` writes every message. A colony with 8,000+
+  critters had the game log the same warning 5,549 times in a row (issue #209). Kept on
+  purpose: the engine's log (`LogFold`) folds a run of the same message, compared without the
+  game's timestamp, into its first copy and one line such as `[06:44:46.548] (previous line
+  repeated 5,548 more times since 06:44:44.000)`, stamped with the last repeat's time. Only
+  consecutive messages fold, so the order of events is kept; a message with its stack trace
+  folds whole. The count is written when another message or a piece of a line comes, after a
+  second without a repeat (at least once a minute in a longer run), and when the log closes.
+  A native crash can lose the count of the last second's repeats: the watcher writes its
+  record without the game. The log callbacks and `ONI_LOG_ERRORS` still get every message.
+  `ONI_LOG_FULL=1` turns folding off.
+- **D76 A mod's string hashes.** Mono's `string.GetHashCode` gives a string the same hash in
+  every process; CoreCLR's is randomized per process (D3). ONI Together (3630759126) sends
+  string hashes between players as identities: a sync component's id is the hash of its type's
+  full name, its fields' and RPCs' ids the hashes of their names, and some network ids the hash
+  of a fixed name. Each Moono player had its own values, so a client dropped every position
+  update from the host and its Duplicants stood still, whether the other player was Moono or the
+  original. **Resolved by a rewrite:** a mod's calls of GetHashCode that may hash a string
+  (`callvirt Object::GetHashCode` without `constrained.`, as C# compiles `s.GetHashCode()`, and
+  `String::GetHashCode`) call `MonoStringHashes` as the mod loads, in MonoConversions' pass. A
+  string gets Mono's hash (`MonoStringHash`); any other object its own `GetHashCode`, and a null
+  receiver still throws. A base call (`call Object::GetHashCode`) and a `constrained.` call keep
+  the runtime's. Hashes through `EqualityComparer<string>`, `StringComparer` or a dictionary
+  stay .NET's: they stay in the process. The game's assemblies are not rewritten (D3).
+  `--check-types` checks a string's hash against the original player's.
 - **D37 Exception strings with inner exceptions.** Mono's `Exception.ToString` continues the
   outer message on its line: `Outer: message ---> Inner: message`, then the inner frames.
   .NET's starts ` ---> Inner: message` on a line of its own. A mod that logs
@@ -2496,21 +2524,14 @@ same either way; `ONI_BUNDLE_BLOCKS=0` decompresses every bundle whole, and
 
 ### 3.5 Rendering
 
-**Devices: Vulkan 1.3 by default, OpenGL 4.5 core as the fallback, both via BRUTAL + GLFW; on
-Windows Direct3D 11 as well.** Every shader ships as GLSL 150 text produced by Unity's HLSLcc,
+**Devices: Vulkan 1.3 by default, OpenGL 4.5 core as the fallback, Vulkan through
+`Vulkan/Vk.Generated.cs` and OpenGL through `Gl/GlNative.cs`, both in GLFW windows; on Windows Direct3D 11 as well.** Every shader ships as GLSL 150 text produced by Unity's HLSLcc,
 as SPIR-V for Unity's Vulkan player and, in the Windows build, as DXBC for its Direct3D 11
 player, each with per-variant parameter tables (*assets §5*). The OpenGL device runs the GLSL
 text, the Vulkan device the SPIR-V (D54) and the Direct3D 11 device the DXBC (D66). No shader is
 hand-ported or recompiled, so every Klei visual effect keeps its exact logic, and the Vulkan and
 Direct3D 11 devices render the OpenGL device's pixels. Only mods' shaders without SPIR-V U60
 reads are compiled from their GLSL (*Shaders without U60's Vulkan programs* below).
-
-The render-scale option (`--render-scale 0.25..1.0`, settings.json's `"renderScale"`, the Moono
-Tweaks screen's "Render scale" row) scales `Screen.width/height` and the game's render targets
-while the window and Metal/OpenGL drawable stay at native backing-pixel size. Intel macOS
-defaults to 0.75, the measured balance between sharpness and GPU time; other systems default to
-1. The row offers 100%, 75% and 50%, while the launch option keeps the full 0.25–1.0 range for
-performance testing. Input continues through the existing window-to-rendering conversion.
 
 The renderer option (`--renderer auto|vulkan|opengl|d3d11`, settings.json's `renderer`, the
 Moono Tweaks screen's "Renderer" row, which offers auto, Vulkan, Direct3D 11 (Windows only, an
@@ -2522,11 +2543,10 @@ picks one:
   made and opens an OpenGL window instead. Player.log names the renderer and why
   (`renderer: Vulkan (auto, default)`, `renderer: OpenGL (Vulkan unavailable: …)`).
 - **An old C++ runtime** (Windows) is such a failure too: an MSVCP140.dll older than 14.40,
-  when the player's vma.dll imports it. BRUTAL's package's vma.dll is built with MSVC 14.41,
-  whose `std::mutex` constructor is constexpr, and an older runtime faults on VMA's first lock
+  when the player's vma.dll imports it. From MSVC 14.40 the `std::mutex` constructor is
+  constexpr, and an older runtime faults on VMA's first lock
   (#126). The reason names the version and the Visual C++ Redistributable. The Windows builds
-  (`build-windows.sh`, `release.sh`) ship a vma.dll and shaderc_shared.dll built with the static
-  C runtime instead (`scripts/build-native-libs.sh`), which import no MSVCP140.dll, so the
+  ship libraries built from source with the static C runtime (`scripts/build-native-libs.sh`), which import no MSVCP140.dll, so the
   check passes there whatever the machine has.
 - **On Windows auto also tries Direct3D 11:** Vulkan, Direct3D 11, then OpenGL. Direct3D 11
   comes first when the GPU Vulkan's choice picks (a discrete GPU first, or `--gpu`) is
@@ -2571,6 +2591,12 @@ DriverDenyList).
   next renderer (Direct3D 11 on Windows, else OpenGL) with the reason in the log, for as long as
   the GPU, driver and build stay the same.
   Another one tries Vulkan again.
+- **What the bad start logged** (crashes#49). Each start logs `start-up guard: starting KEY`.
+  When the next launch finds the unfinished line and Player-prev.log holds that log line, the
+  log's last 40 lines go into `NAME-last-run.txt` beside the guard's file. Every start the record
+  turns away writes them into Player.log, so a crash report on the next renderer still says why
+  the first one was skipped. A clean start with the key deletes the file. The same applies to
+  each guard file (Vulkan's instance and device, Direct3D 11's).
 - **The instance's guard** (#139). A start can also end before any GPU is known: in the loader
   while it makes the instance or lists the GPUs, where it runs the implicit layers (overlays)
   and every installed driver. So from before the loader is touched until the GPUs are listed, a
@@ -2768,6 +2794,24 @@ renderer, restricted to what the game uses (*usage §1*):
   Linux is unchanged: the original there is GLCore. Metal (a macOS port) also renders into
   render textures with the projection flipped and UVs starting at the top, as Direct3D does, so
   both apply there and are to be measured against the macOS original.
+- *Duplicants from 16 atlases (`fix-duplicant-atlases`, a bug of the game's).* A Duplicant drawn
+  from more than 13 atlas textures (hat, outfit, a mod's face and hair parts, the animation it
+  plays) shows solid red boxes on parts of its body in the original: the game gives the
+  Duplicants' material 13 atlases and `Klei/BatchedAnimationHuman` reads `atlas0` to `atlas12`,
+  drawing a part of any other red. With the tweak on, every renderer edits the program Unity
+  ships for it in place, adding `atlas13` to `atlas15` after the program's last texture and their
+  branches before the red one, read with `atlas12`'s sampler (no new sampler): OpenGL the GLCore
+  text (`HumanAtlases`, where the driver has 19 texture units a fragment stage and 23 a program),
+  Vulkan the SPIR-V (`HumanAtlasSpirv`: disassembled, edited and assembled with SPIRV-Tools,
+  validated, checked against the per-stage descriptor limits), Direct3D 11 the DXBC
+  (`HumanAtlasPatch.Dxbc`: declarations, instructions, lengths, checksum) and Metal the MSL
+  (`HumanAtlasPatch.Msl`); the new textures join the parameter table each device binds by. Only
+  when every program of the shader takes the edit does the device answer 16
+  (`RenderDevice.MaxHumanAtlases`), which the tweak gives the game; a program of another shape
+  keeps the device at 13, logged once. Nothing is compiled that the original does not compile, and
+  Duplicants are lit by the shipped programs as before. Measured with the same change made by a
+  mod (docs/tweaks/fix-duplicant-atlases.md): a Bionic Duplicant with 13 textures and
+  `anim_bionic_absorb` went from up to 16,163 red pixels in four of six frames to none.
 - A renderer draws its material's forward passes: those whose LightMode is none, `Always`,
   `ForwardBase` or `Vertex`. A pass keeps its tags in its state (`m_State.m_Tags`, the
   subshader's merged in), and the build stores LightMode upper-case, so values compare without
@@ -3115,8 +3159,8 @@ against the device's, and the graphics runtimes and hooks (overlays, capture, a 
 loaded before DXGI started. Once the window has a swap chain, a failure (the chain's own set-up at start-up; while running a lost device:
 `DXGI_ERROR_DEVICE_REMOVED`/`RESET`/`HUNG`, a failed lock, a keyed-mutex timeout on D3D11's side
 (`IDXGIKeyedMutex::AcquireSync`), a failed image view, resize or present) releases everything DXGI
-held and starts it anew. Vulkan's side of the mutex is in the submission (Brutal's
-`Queue.Submit2`), which reports no timeout: the registry (`vk.xml`) gives `vkQueueSubmit2` one
+held and starts it anew. Vulkan's side of the mutex is in the submission (`VulkanQueue`,
+`vkQueueSubmit2`), which reports no timeout: the registry (`vk.xml`) gives `vkQueueSubmit2` one
 success code, `VK_SUCCESS`, and its errors (out of host or device memory, device lost, unknown,
 validation failed) end presenting as a lost device does; `VK_KHR_win32_keyed_mutex` gives each
 acquire a timeout but does not say what happens when an acquire times out. A Vulkan acquire that
@@ -3134,7 +3178,11 @@ last picture, and once no restart is left SwapBuffers stands in, which does not 
 on a window whose flip-model swap chain has presented (measured: the window kept DXGI's last
 picture while frames went on) unless the driver presents OpenGL through DXGI itself (measured
 with NVIDIA's layered present), so on OpenGL a DXGI that cannot restart usually leaves the window
-still. The
+still. In the sandbox, where the launcher presents, Vulkan's swapchain would draw to the game's
+hidden window: a restart that fails there gives the launcher's presentation up at once, and the
+game shows its own window. The launcher refuses a camera frame it can't take without closing
+the presenter's pipe, so a restart can share a texture again; when the pipe does close, the
+launcher's display thread stops with it rather than panning on with no game frames. The
 `present:` line at start-up names the adapter and the swap chain's settings; `--dxgi-fault STEP`
 makes up a failure at one step, for testing the ways back; with `--frame-stats` the frame counts
 include the presenter's time per picture and, every 600 frames, the process's video memory on the
@@ -3366,7 +3414,7 @@ command buffers:
   `LoadProgress`).
 - **The strip** is the render thread's. `VkDevice.HandOverLoadingFrames` leaves it in
   `TransferSrcOptimal` after the commands that render it, submits that batch, and only then hands it
-  to the presenter. The presenter's blits come after it on the one queue: Brutal's `Queue` takes a
+  to the presenter. The presenter's blits come after it on the one queue: `VulkanQueue` takes a
   lock for every submission and present, so the two threads never submit at once.
 - **Handing it back.** Nothing on the render thread touches the strip again. The presenter waits for
   its slots' fences before handing it back, and only then does the main thread release it.
@@ -3392,6 +3440,9 @@ its messages for 5 s as not responding.
   poll, just before the messages that came since. So input state, `Event`s, `Screen` sizes and
   focus change only at frame start, as before.
 - The pump calls no game code, and no engine code but GLFW's own.
+- The game's serializer reading a save (`DeserializationMapping.Deserialize`, every object of
+  it) asks the same pump every 256 objects (`pump-during-loads`,
+  [tweaks/pump-during-loads.md](tweaks/pump-during-loads.md)).
 - Native work inside game code (FMOD loading its banks) cannot be interrupted: those stretches
   stay unpumped.
 
@@ -3409,7 +3460,10 @@ second and throw off the game's time-based UI animation.
 - **A texture still queued.** A draw that samples it takes it back and records its upload into
   the frame ahead of the draw, as every upload was recorded before. So does a change to the
   texture, and a release drops it. The texture gives up its texels when queued (a non-readable
-  texture keeps no CPU copy once uploaded, and the game cannot read it).
+  texture keeps no CPU copy once uploaded, and the game cannot read it). The main thread waits
+  for such a read taking the window's messages (`MainThreadPump`): a texture no reader has
+  started is read on a worker, and one a reader is reading is waited for. From a slow disk a
+  draw's reads took 28 s, and Windows ended the game as not responding.
 - **Other textures.** Readable textures, and textures loaded on other threads, are uploaded by
   the main thread before the next frame renders. When many are pending at once their texels are
   read on worker threads first and the uploads go to the GL thread in batches.
@@ -4093,6 +4147,20 @@ change a pixel (`CanvasLayering`):
   meshes made for the check: a kept mesh made again for another order within a frame changes
   under the draws already queued).
 
+An overlay canvas draw whose pixels are known from its mesh (the shaders that may move, above,
+without a vertex offset) and whose baked bounds lie wholly beyond one edge of the screen is left
+out before the ordering: it would change no pixel's color, depth or stencil. That holds for a
+`Mask`'s stencil write and pop too, so the stencil the screen holds, and every test of it, is
+the same; the barriers left out no longer divide the draws between them, which is exact for the
+same reason. A late-game starmap at its default zoom leaves out about 1,900 of 3,000 draws. Draws
+that follow the pointer layer, super-sized captures and `RenderOverlaysInto` keep every draw.
+`ONI_CANVAS_OFFSCREEN=0` draws them all; `ONI_VERIFY_CANVAS_OFFSCREEN=1` checks each draw left
+out vertex by vertex and compares every pixel of the overlays drawn with and without them every
+120th frame. An element whose shader reads no vertex position (Klei's `BatchedAnimationUI`) is
+baked in its own space, as its positions are never read: one that moves is not baked and
+uploaded again (`ONI_CANVAS_BAKE_UNREAD=1` bakes it as before). `ONI_CANVAS_CENSUS=1` logs the
+overlay draws by kind, on and off the screen.
+
 A renderer with `cullTransparentMesh` on (the default for one added at run time) whose mesh has
 every vertex alpha below 0.001 is not collected, as measured in the original
 (`docs/cleanroom/ugui.md`, "CanvasRenderer.cullTransparentMesh"). It is still numbered and still
@@ -4120,15 +4188,16 @@ afresh too and logs any difference.
 
 ### 3.6 Platform
 
-`OniMoono.Desktop` wraps `Brutal.Glfw`:
+`OniMoono.Desktop` runs on GLFW, through its own binding (`Glfw/`: the declarations, checked
+against GLFW's headers by `scripts/c-header-check.sh`, and `GlfwWindow`, which keeps the window's
+state):
 
 - **Window:** one window, with a GL 4.5 core context or for a Vulkan surface (made again for
   OpenGL when Vulkan cannot start on it), vsync, resize, fullscreen/windowed modes
   (`Screen.*`), monitors/resolutions, DPI.
 - **Keyboard:** GLFW key → Unity `KeyCode`. Character keys go through the active layout, as the
   game's Input Manager has "Use Physical Keys" off (`KeyboardLayout`, measured on AZERTY).
-- **Text input:** whole code points through our own GLFW character callback, as BRUTAL's cuts
-  them to 16 bits.
+- **Text input:** whole code points from GLFW's character callback.
 - **Mouse:** buttons, position (bottom-left origin) and scroll, and hardware cursors from
   `Texture2D`.
 - **Clipboard and focus events.**
@@ -4292,7 +4361,7 @@ TMP runs as shipped. The engine provides what it needs: `Font`, `TextCore` data 
 `FontEngine` used only for dynamic atlases, and `TextGenerator` for the legacy `UI.Text`
 (debug/mod screens).
 
-- **FreeType** is BRUTAL's build (`Ahwoo.BRUTAL.FreeType`: `libfreetype.so` / `freetype.dll`)
+- **FreeType** is `libfreetype.so`, `freetype.dll` and `libfreetype.dylib` (our builds),
   through our own P/Invokes (Unity links FreeType statically; the game ships none). Its
   records' C `long` fields are `CLong`, 64-bit on Linux and 32-bit on Windows. OpenType layout
   data FreeType does not expose (GPOS `kern`/`mark`/`mkmk`, GSUB `liga`, GDEF classes, legacy
@@ -4401,7 +4470,7 @@ TMP runs as shipped. The engine provides what it needs: `Font`, `TextCore` data 
   - A shader whose active subshader has no forward pass draws the forward pass of the first
     later subshader that has one (D68).
 - `UnityWebRequest` → `HttpClient`; `ImageConversion` → stb_image / stb_image_write
-  (`Ahwoo.BRUTAL.Stb`); `JsonUtility` → the shared layout builder; `Physics.Raycast` → the
+  (`Core/StbImage.cs`); `JsonUtility` → the shared layout builder; `Physics.Raycast` → the
   colliders present in data; IMGUI → clipboard and the event/GUI surface the code paths touch.
 - 2D physics is not simulated: no step moves a `Rigidbody2D` and no contact or trigger message
   (`OnTriggerEnter2D`…) is sent.
@@ -4554,7 +4623,7 @@ formatting (D2).
     Every plugin of the U60 Mac build is universal, so the arm64 process loads Klei's own
     (`docs/research/macos-metal.md`).
 - **Steamworks.NET** is built per runtime identifier (library name and callback packing
-  differ). FreeType comes from BRUTAL's package on both.
+  differ). FreeType is our build on both.
 - **Company/product/version** come from `globalgamemanagers` PlayerSettings.
 - **The host** takes `--game <dir>` (default `~/projects/oni-linux`), `--headless` (no window,
   no GL: logic-only frames for tests), `--frames N`, `--capture FRAME:PATH` (§7), and
@@ -4704,15 +4773,13 @@ The log has a `game arguments:` line with the list.
 stats and the log's paths come from three places, later ones winning:
 
 1. Built-in defaults: every tweak but `ChangingBehaviour`'s, as `--game-tweak exact`; the moo
-   splash; no frame stats; personal paths hidden in the log; native render scale except Intel
-   macOS's balanced 0.75.
+   splash; no frame stats; personal paths hidden in the log.
 2. The settings file `<persistentDataPath>/oni-moono/settings.json` (`PlayerSettings`). It holds
    only the choices that differ from the defaults, so a default changed by an update reaches
    everyone who has not chosen otherwise. A run home has its own.
 3. The command line (`EffectiveOptions`). Any `--game-tweak` value sets the whole set of tweaks
    for the run (`exact`, `all`, `none`, names, `-NAME`), `--splash moo|none` the splash,
-   `--frame-stats` the frame stats, `--log-paths hidden|full` the log's paths, and
-   `--render-scale 0.25..1.0` the render scale.
+   `--frame-stats` the frame stats, `--log-paths hidden|full` the log's paths.
 
 They are read before the log opens, which needs the last. The start of the log names the file
 and each option with where it came from.
@@ -4866,10 +4933,10 @@ Test runs (not the product):
 ## 7. Logging and diagnostics
 
 `Debug.Log*` and the logger/handler surface behave as Unity's (the game replaces the handler).
-Our engine logs through `Brutal.Logging` into the same Player.log-style file
+Our engine logs through `EngineLog` into the same Player.log-style file
 (`~/.config/unity3d/Klei/Oxygen Not Included/Player.log`), with engine messages tagged
 `[engine]`. GL debug output is enabled in debug builds. Unlike Unity's, the file is capped at
-about 60 MB (D36).
+about 60 MB (D36), and runs of the same message are folded into one line counting them (D75).
 
 **The hardware facts** (`Engine/Platform/HardwareFacts.cs`). At start-up a background thread
 logs the memory sticks for crash triage (memory run above its JEDEC standard by an XMP/EXPO
@@ -5006,6 +5073,8 @@ to stdout has these replaced:
   since it can be any word.
 - **KleiAccount's lines.** The Klei user ID (`[Account] Got login for user <klei id>`) and the
   auth ticket of a failed login (`for ticket=<ticket>`).
+- **The Epic copy's lines** (`[EPIC] …`, #234). The account's ID (`<epic id>`) and name (`<name>`) and
+  the login code (`<token>`). Moono's lines show the same login arguments as `(hidden)` (`EpicLogin`).
 
 The original writes them all as they are. How it works:
 
@@ -5066,7 +5135,8 @@ with .NET 10 (`--test-native-crash`):
 | `Environment.FailFast`; a stack overflow on a managed thread (in managed code or native code it called) | the runtime's text (`Process terminated.`, `Stack overflow.`), which it handles first | that text with the managed stack, the exit code, a dump (a stack overflow's with its exception, from our first vectored handler) |
 | A file Windows' application control refuses (Smart App Control, #135): .NET's FileLoadException for a player assembly, uncaught | the runtime's text (`Unhandled exception.`) | that text, `Windows blocked NAME (...)`, the exit code; the crash window's page for a blocked file (`--test-native-crash blocked`) |
 | An access violation in managed code above the first 64 KB (oni-moono-crashes#4) | our first vectored handler copies it; the runtime's turns it into an AccessViolationException, prints `Fatal error.` and ends the process | the runtime's text with the managed stack, the exit code, a dump whose exception is the fault, on its thread, with its context (`--test-native-crash managed-av`) |
-| A managed null reference, caught or not; the mods' stack probes | the runtime's vectored handler handles it (ours before it returns after two compares) | nothing (the managed exception is logged as before) |
+| An access violation in the runtime's own code, as a background GC thread's read through a null method table (`Fatal error.` `Internal CLR error. (0x80131506)`) | our first vectored handler copies it (an access in the first 64 KB too, as the fault is in coreclr.dll); the runtime's ends the process from inside its handler | the runtime's text, the exit code, a dump whose exception is the fault, on its thread, with its context (`--test-native-crash runtime-null`, a clone of an object whose method table is null) |
+| A managed null reference, caught or not; the mods' stack probes | the runtime's vectored handler handles it (ours before it returns after two compares; one in the runtime's helpers, a write barrier's, after a copy) | nothing (the managed exception is logged as before) |
 
 **Ours stays the top-level filter.** Klei's SimDLL makes its own filter the top-level one on every
 `SIM_Initialize` (each load; `crashdump.cpp` in its PDB), without chaining to the one before. For a
@@ -5131,13 +5201,20 @@ with the game.
   AccessViolationException (an access above the first 64 KB), which ends the process with
   `Fatal error.`, or ends it with `Stack overflow.`. By then the fault's record and context are
   only copies on the thread's stack, so the dump had no exception and a debugger opened it on
-  the wrong thread (oni-moono-crashes#4). A second vectored handler, first in the list, copies an
-  access violation above 64 KB or a stack overflow into the shared page (record, context,
+  the wrong thread (oni-moono-crashes#4). A fault in the runtime's own code, as a background GC
+  thread's read through an object whose method table is null, ends the process from inside the
+  runtime's handler (`Internal CLR error. (0x80131506)`), so no handler after it runs either. A second
+  vectored handler, first in the list, copies an access violation above 64 KB, one in the first
+  64 KB in coreclr.dll's code, or a stack overflow into the shared page (record, context,
   thread, time), and the watcher gives it to MiniDumpWriteDump as the dump's exception when the
-  runtime's text follows within 10 s, or the fault noted after the runtime's handler when that
-  one is newer. A null reference (an access in the first 64 KB, which code may catch) and every
-  other exception cost it two compares, a managed throw nothing (it never reaches the vectored
-  handlers); a fault it keeps costs a copy of about 1.4 KB, and no wait.
+  runtime's text follows within 10 s (5 s for a null access in coreclr.dll, whose helpers' ones
+  become NullReferenceExceptions code catches), or the fault noted after the runtime's handler
+  when that one is newer. A null reference in managed code (an access in the first 64 KB, which
+  code may catch) and every other exception cost it two compares, a managed throw nothing (it
+  never reaches the vectored handlers); a fault it keeps costs a copy of about 1.4 KB, and no
+  wait. `moono crash` finds the fault of a dump without one (one written before this, or by
+  another path) on the faulting thread's stack, in KiUserExceptionDispatcher's frame, and reads
+  the stack from its context.
 - **Dumps.** The watcher writes a dump only while the game is still there: when the game's
   handlers ask for one (a fault nothing handled, a heap failure), when Windows Error
   Reporting's helper asks (below), when the runtime's `Fatal error.` text starts, or when
@@ -5182,10 +5259,45 @@ with the game.
   not the game's, a game under a debugger, and the quit (the player clears the window before
   it hides it).
   - **The dump.** On the first tick that sees the window hung, about 5-6 s after the last
-    message, the watcher writes one small dump, `hang-YYYYMMDD-hhmmss.dmp`, even with
+    message, the watcher writes one triage dump, `hang-YYYYMMDD-hhmmss.dmp`, even with
     `--crash-dumps full`, as a full one would suspend a colony for a long time. Its comment
-    stream names the main thread and the frame. One per episode (an episode ends after two
-    ticks not hung), at most 3 a session, the two newest kept apart from the crash dumps.
+    stream names the main thread, the frame and the breadcrumb (below). One a session: the
+    game stays suspended while it is written, and on a laptop that had paged the game out (#222)
+    each took 7 to 15 s, so every 5 s stall became an 18 s one and the player closed the game on
+    the third. Later episodes (an episode ends after two ticks not hung) are logged with "no dump
+    (one already this session)". The two newest are kept apart from the crash dumps.
+  - **During a colony load** (from `SaveLoader.Load`'s start to the next frame,
+    `Breadcrumbs.LoadBegin`) the dump waits while the load moves. A late-game colony's own
+    deserialization kept the window from its messages for 6 s while it worked, and the dump
+    paused it 1.9 s more. The game keeps a load progress count in the breadcrumbs' record,
+    moved every 256 objects the serializer reads (`pump-during-loads`). The dump is written
+    once nothing has moved for 15 s (that count, the main thread's callback and their count,
+    its phase, the frame), or once the window has not answered for 60 s whatever moves (a load
+    that loops). An uncounted step (a full collection, the sim's own load) takes seconds, far
+    under 15 s. The lines say "during a colony load", and an episode that ends while the load
+    moved says why it has no dump:
+
+    ```
+    [engine] hang: the window did not answer Windows for 5 s (from 02:01:28, after frame 3) during a colony load; the main thread was in SaveLoader.Start for at least 4,672 ms (save load: objects); no dump (the load went on)
+    ```
+
+    A game ended in such an episode says "no dump yet (the load was still going)". The dump's
+    comment says how long the load had stood still. `--test-native-crash hang-load` checks both.
+    At the load's end the log gives its longest gap without window messages (`colony load: the
+    longest gap without window messages was 5017 ms (115 pumps)`).
+  - **A triage dump** is what the runtime's `createdump --triage` writes: a small dump with
+    dbghelp's privacy filters (`MiniDumpFilterTriage`, `MiniDumpFilterMemory`,
+    `MiniDumpFilterModulePaths`, `MiniDumpWithoutOptionalData`), and the runtime's data
+    access library asked for its triage set (`CLRDATA_ENUM_MEM_TRIAGE`: the threads' managed
+    stacks without the heap's objects). The watcher writes it itself, with the handles and
+    `coreclr.dll`'s statics as a crash dump has them: createdump.exe on Windows takes no
+    process ID since .NET 10 (only the runtime starts it, for its own crash), and dbghelp asks
+    only a runtime registered under `MiniDumpAuxiliaryDlls` for data, which a self-contained
+    player is not. Measured on a late-game colony on Windows (`ONI_TEST_HANG_DUMP=both`
+    writes the small dump beside it): 6.7 MB and a 2.1 s pause, against 6.7 MB and 1.8 s for
+    the small dump; SOS reads the main thread's managed stack from both. Module paths come
+    without their folders and handles without their names: the user name appeared twice in
+    it (pieces of stack memory) against 296 times in the small dump.
   - **Unreadable memory.** dbghelp leaves out memory it cannot read without a word: one hang
     dump in oni-moono-crashes#2 had the threads' registers and stack ranges but no stacks. So
     the watcher reads the top of the main thread's stack itself after the write, and counts
@@ -5226,8 +5338,7 @@ with the game.
     ```
   - **The session's hang dumps** go with any crash the window reports, not only one that ends
     during an episode or up to 10 s after it. So a colony that hung five times and was ended in
-    a sixth, with no dump left for it (3 a session), still reports the dumps of the first
-    three. The watcher keeps the paths of the hang dumps it wrote and names the ones that are
+    a sixth, with no dump left for it (one a session), still reports the first one's. The watcher keeps the paths of the hang dumps it wrote and names the ones that are
     not the crash's dump after the end's lines, newest first:
 
     ```
@@ -5250,9 +5361,43 @@ with the game.
   - **False positives.** Any unpumped stretch over 5 s counts: native work in game code (FMOD
     loading its banks) and long managed steps with no engine call (Window messages during long
     frames, §3). Windows offers "Close the program" for those too, and their dump shows what
-    ran.
+    ran. During a colony load the dump waits for a stall (above).
   - **Cost.** One `IsHungAppWindow` call a second in the watcher; in the game one store and
     one load a frame, and the suspension only while it is already hung.
+  - **The breadcrumbs** (`Engine/Breadcrumbs.cs`, `crash_crumbs` in crash_common.h). A hang
+    dump can be cut short or missing (`--crash-dumps off`, 3 a session), so the hang line
+    itself names what the main thread is in: the script callback (the type and message, from
+    `ScriptInfo`'s thunks and the coroutines), the frame's phase (`PlayerLoop`: "frame:
+    Update", "frame: render", "between frames"; the start-up and load steps), and the
+    renderer's device thread's last operation (below). The game writes ids into the shared
+    page; each name is written there once, when it is first used, with its id. The watcher
+    reads the record 4 times a second; a callback whose id and entry count have not changed
+    since the last read is the same call, so it says "for at least" the time since it first
+    saw it:
+
+    ```
+    [engine] native crash: hang: the main thread was in OniMoono.TestHooks.HangingScript.Update for at least 4,984 ms (frame: Update)
+    [engine] native crash: breadcrumbs: the device thread's last operation started: device: waiting for work (thread 62692, operation 17353)
+    ```
+
+    The recovered hang's line ends with the same breadcrumb, and every crash record (Windows, Linux, macOS) has the
+    breadcrumbs line before the end's line. After a crash it names the callback without a time
+    ("the main thread was in Game.LateUpdate when the game crashed (frame: LateUpdate)"): the
+    time would count on while Windows Error Reporting or a crash reporter holds the process,
+    seconds that read as a stall. A kill or an exit keeps the time; Linux, which has no hang
+    watch, gives none. The watcher decodes the record defensively (the
+    game may have written anything there): ids and offsets are bounds-checked, names pass
+    through the record's printable filter. Game systems the scripts run (the sim's updaters,
+    the brains) are not recorded: they run inside one callback (`Game.Update`), and naming
+    each would cost a store per updater. Cost: an Enter/Leave pair is a load and three stores
+    with no allocation or formatting. On a late-game colony on Windows, over the 120 frames after
+    the load: 5,675 callbacks a frame at 1.3 ns a pair, about 7 µs of a 31 ms frame (0.02%).
+    `--test-native-crash hang-update` logs these numbers before it spins.
+  - **The device thread** (GlWorker, every renderer's: GL, Vulkan, D3D11, Metal) records the
+    operation it starts: waiting for work, a batch, Metal's command buffer, render and blit
+    encoders, commit, wait, next drawable, present and readback, Vulkan's queue submit and
+    fence wait, D3D11's and GL's present. On a crash or hang in the driver the line names the
+    last one, and its thread, which a dump's thread list matches.
   - Linux has no hung state the system acts on (a compositor's "not responding" dialog ends
     the game with SIGKILL, which the record names), so hangs are Windows' and macOS's (below).
 - **Formatting.** A note copies the fault into the shared page and a thread made at start
@@ -5321,7 +5466,8 @@ data it was about 0.6 MB at start-up, 3.6-4.6 MB at the main menu and 5.7 MB in 
   DLLs (`setsymbolserver -directory FOLDER`), which give the method names and source lines.
 - **Privacy.** These are small pieces of the game's memory, so the dump can hold whatever the
   game had in them: parts of file paths, names, text. The handles' names include the paths of
-  the files and registry keys the game has open. The rest of the heap is left out. It is
+  the files and registry keys the game has open. A hang's triage dump leaves out the handles'
+  names, the modules' folders and memory dbghelp's filters drop (above). The rest of the heap is left out. It is
   written only on a crash or a hang and never sent anywhere. It is on by default, as a player
   sends it only by attaching it to a report, and `--crash-dumps off` leaves it out.
 - **Kept dumps.** The watcher keeps the two newest dumps of each kind, full ones included:
@@ -5515,7 +5661,8 @@ file, its descriptor inherited, `ONI_MOONO_CRASH_PAGE`) and two pipes.
   main run loop, added by `moono_crash_install`: one store a pass), and once a second the watcher
   compares that with the clock. After 5 s without a pass it writes one dump (as above: createdump's
   `--normal`, else the game's own, which pauses it about 0.1 s),
-  `hang-YYYYMMDD-hhmmss.dmp`, with Windows' rules: one an episode, 3 a session, an episode over
+  `hang-YYYYMMDD-hhmmss.dmp`, with Windows' rules: one an episode, 3 a session, the wait during
+  a colony load, an episode over
   after two ticks with passes, the game logging the line once it goes on, the record naming the
   episode when the game ends during it or up to 10 s after it, and the session's hang dumps in
   the crash zip:
@@ -5527,7 +5674,10 @@ file, its descriptor inherited, `ONI_MOONO_CRASH_PAGE`) and two pipes.
   ```
 
   A game whose run loop never ran (headless) is never hung; nor one exiting, after a fault, or
-  under a debugger (`P_TRACED`).
+  under a debugger (`P_TRACED`). The watcher reads the breadcrumbs 4 times a second and adds
+  the hang and breadcrumbs lines as on Windows. Reading a core: `scripts/moono crash` lists its
+  threads with a frame-pointer walk of each stack, named by the `all image infos` note's images
+  (generated code shows as frames outside every image).
 - **Standard error, the watcher, Steam.** As on Linux: standard error through the watcher,
   `ONI_MOONO_STDERR` for a restarted player, the watcher's command line `OniMoono
   --crash-watch`, SIGTERM and SIGHUP passed on, SIGINT and SIGQUIT left to the game, its exit
@@ -5745,6 +5895,17 @@ When it shows:
 - `ONI_MOONO_CRASH_DIALOG=inactive` shows it without taking the focus (to look at it in a test
   run).
 - An end by Ctrl+C, by Windows shutting down or from outside with exit code -1 shows none.
+- Three failures Moono sees itself open the window too, with no crash (`NativeCrashes.Failure`,
+  the native `moono_crash_failure`, `cw_report.failure`): the sandbox could not start for a
+  reason Moono doesn't know (the launcher starts its records then, `SandboxFailure`), no renderer
+  could start, and, on Linux and macOS, a refused write in the game's settings folder. Each has a
+  headline of its own and what to do under the error; the report is a crash's, without a dump. The
+  record holds the failure's number, not its headline, so a sandboxed game can't choose the
+  words. The first two end the process with its own exit code and the watcher then shows the
+  window; the write leaves the game running, so its window opens at once, a process of its own.
+  Where no window can show, the message dialog does instead. Causes with a known fix (a folder's
+  permissions, a drive without them, a link, a kernel without Landlock, ransomware protection)
+  keep their messages.
 - While it is open the watcher is still running, so Steam counts the game as running until it
   closes.
 - On Linux the same rules apply (an end by SIGTERM, SIGINT, SIGHUP, SIGQUIT or a SIGKILL that
@@ -5752,7 +5913,7 @@ When it shows:
   ran out of memory). Test players (`run.sh`, e2e) set `ONI_MOONO_CRASH_DIALOG=off`.
 
 `OniMoono.exe --crash-dialog-render OUT.png [--theme light|dark] [--scale S] [--text-size T]
-[--sample gpu|managed|fastfail|blocked] [--language zh] [--details-open] [--reported]
+[--sample gpu|managed|fastfail|blocked|sandbox|graphics|write] [--language zh] [--details-open] [--reported]
 [--upload-state uploading|uploaded|failed] [--send-state sending|sent|failed]` draws it to a PNG from sample
 facts, with a drawn title bar, showing nothing (on Linux `OniMoono --crash-dialog-render`, the
 same, its samples' errors and paths Linux's; its title bar in Gabarito, as Segoe UI is Windows'). `check-native-crash.sh` checks such renders (on Windows the blocked file's page too, with its
@@ -5894,9 +6055,11 @@ down in `SaveLoader.Load` and `SaveLoader.OnSpawn`, and the rest of that frame (
 objects' spawns, `Game.StopBE`'s third shutdown, World's ground drawing through
 `BackwallManager`) reads Grid's and BackwallManager's pointers into the freed sim memory. On
 Windows the original's heap kept the freed pages committed and ours decommitted them (an access
-violation ended the process). From that first shutdown on, `Sim.Shutdown` only nulls
-`Grid.mass`, as the game's does, and the sim's memory is freed once at
-`SceneManager.sceneUnloaded` (or the quit). Until then `SimMessages.NewGameFrame` keeps only its
+violation ended the process). From that first shutdown on, `Sim.Shutdown` is skipped, and the
+sim's memory is freed once at `SceneManager.sceneUnloaded` (or the quit). `Grid.mass` stays on
+the live array until then (#211): the game's null one made a dig errand's spawn
+(`Diggable.OnSpawn` through `Grid.Mass`) read far past the first page, which ends the original
+with a segmentation fault and ours with an AccessViolationException. Until then `SimMessages.NewGameFrame` keeps only its
 assert and `Sim.HandleMessage` returns null, as from a shut-down sim. Leaving a colony
 (`LoadScreen.ForceStopGame`) waits the same way: the colony-lost screen's quit calls it from
 `EventSystem.Update`, and the critters' `CreatureSimTemperatureTransfer.Update` after it read
@@ -6006,12 +6169,11 @@ src/Unity.InternalAPIEngineBridge.004/  engine-side bridge that the shipped TMP 
 src/ThirdParty/Steamworks.NET/          upstream 20.1.0 source port (see §2.1)
 tests/                    xunit: OniMoono.Assets.Tests, OniMoono.UnityEngine.Tests, …
 tools/Inventory, tools/ApiCheck, tools/FacadeGen
-cache/ (ignored)          decompiled code, BRUTAL clone, inventories, type trees
+cache/ (ignored)          decompiled code, inventories, type trees
 ```
 
 Build settings in `Directory.Build.props`: `net10.0`, nullable, `AllowUnsafeBlocks`,
-`TreatWarningsAsErrors` for our projects, BRUTAL analyzer configuration (documented
-suppressions only), central package versions in `Directory.Packages.props`.
+`TreatWarningsAsErrors` for our projects, central package versions in `Directory.Packages.props`.
 
 ## 9. Verification
 

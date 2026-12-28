@@ -2,15 +2,12 @@
 # Builds the macOS player's executable, src/OniMoono.NativeHost (ARCHITECTURE §2, "The macOS
 # executable"), with clang on a Mac (Xcode's command line tools): arm64, built for macOS 11.0 and
 # refusing to start below the player's minimum, 15.0 (build-mac.sh). Checks the Mach-O file (the
-# architecture, its five exports, the deployment target, the SDK it records, the embedded
+# architecture, its exports, the deployment target, the SDK it records, the embedded
 # Info.plist, no library outside the system) and copies it to DEST, over the SDK's apphost, and
 # into the app bundle OniMoono.app beside DEST (for Game Mode, below), with SDL 3 and SDL3_ttf
-# (BRUTAL's osx-arm64 builds, which only the crash window loads) beside DEST when they are not
-# there yet.
+# (scripts/build-native-libs-unix.sh, for the crash window) beside DEST when they are not there yet.
 #   scripts/build-native-host-mac.sh DEST/OniMoono
-# ARCH=x86_64 builds the Intel executable (verification only, docs/research/macos-metal.md §28);
-# BRUTAL has no x86_64 SDL, so MAC_SDL_DIR then names a folder holding x86_64 builds of
-# libSDL3.0.dylib and libSDL3_ttf.0.dylib (the Intel runner takes Homebrew's).
+# ARCH=x86_64 builds the Intel executable (verification only, docs/research/macos-metal.md §28).
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 dest="$1"
@@ -29,8 +26,8 @@ minos=$(otool -l "$exe" | awk '/LC_BUILD_VERSION/ { b = 1 } b && $1 == "minos" {
 sdk=$(otool -l "$exe" | awk '/LC_BUILD_VERSION/ { b = 1 } b && $1 == "sdk" { print $2; exit }')
 [ "$sdk" = 13.1 ] || { echo "build-native-host-mac: SDK ${sdk:-?} recorded, not 13.1" >&2; exit 1; }
 exports=$(nm -gU "$exe" | awk '{print $3}' | grep -c '^_moono_crash_') || true
-# Five, or four without the test hooks' moono_crash_test (MOONO_TEST_HOOKS=0: a release build).
-crash_exports=5; [ "${MOONO_TEST_HOOKS:-}" != 0 ] || crash_exports=4
+# Seven, or six without the test hooks' moono_crash_test (MOONO_TEST_HOOKS=0: a release build).
+crash_exports=7; [ "${MOONO_TEST_HOOKS:-}" != 0 ] || crash_exports=6
 [ "$exports" = "$crash_exports" ] || { echo "build-native-host-mac: $exports moono_crash_ exports, not $crash_exports" >&2; exit 1; }
 if [ "${MOONO_TEST_HOOKS:-}" = 0 ] && nm -gU "$exe" | grep -q '_moono_crash_test$'; then echo "build-native-host-mac: a release build exports moono_crash_test" >&2; exit 1; fi
 plist=$(otool -X -s __TEXT __info_plist "$exe" | wc -l | tr -d ' ')
@@ -64,17 +61,10 @@ codesign --verify --strict --deep "$bundle" || { echo "build-native-host-mac: $b
 # The bundle's minimum macOS is the executable's own check's (build-mac.sh's min).
 want=$(sed -n 's/^min="\(.*\)"$/\1/p' "$src/build-mac.sh")
 [ "$(plutil -extract LSMinimumSystemVersion raw "$bundle/Contents/Info.plist")" = "$want" ] || { echo "build-native-host-mac: LSMinimumSystemVersion is not $want" >&2; exit 1; }
-packages="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
-for lib in ahwoo.brutal.sdl.native/*/runtimes/osx-arm64/native/libSDL3.0.dylib ahwoo.brutal.sdl.ttf.native/*/runtimes/osx-arm64/native/libSDL3_ttf.0.dylib; do
-    name=$(basename "$lib")
-    if [ "$arch" != arm64 ]; then
-        # The arm64 copies the publish brought (osx-arm64's) give way to MAC_SDL_DIR's.
-        cp "${MAC_SDL_DIR:?MAC_SDL_DIR: x86_64 SDL 3 and SDL3_ttf}/$name" "$(dirname "$dest")/$name"
-        continue
-    fi
-    [ -f "$(dirname "$dest")/$name" ] && continue
-    # shellcheck disable=SC2086  # $lib is a glob on purpose
-    found=$(ls "$packages"/$lib 2> /dev/null | sort | tail -1) || true
-    [ -n "$found" ] && cp "$found" "$(dirname "$dest")/" || echo "build-native-host-mac: no $name in $packages (the crash window needs it)" >&2
-done
+beside="$(dirname "$dest")"
+if ! [ -f "$beside/libSDL3.0.dylib" ] || ! [ -f "$beside/libSDL3_ttf.0.dylib" ]; then
+    libs="$root/out/native/libs/macos-$arch"
+    ARCH="$arch" "$root/scripts/build-native-libs-unix.sh" macos "$libs"
+    cp "$libs/libSDL3.0.dylib" "$libs/libSDL3_ttf.0.dylib" "$beside/"
+fi
 echo "ok   $dest and $bundle: $arch, macOS $minos, $(du -k "$exe" | cut -f1) KB, $exports exports, $(otool -L "$exe" | tail -n +2 | wc -l | tr -d ' ') system libraries"

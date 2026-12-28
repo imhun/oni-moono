@@ -33,6 +33,10 @@ namespace OniMoono.Host.Sandbox
         /// null otherwise.
         public static string? TestSetting;
 
+        /// Test runs: the camera trace's file (the test hooks' ONI_TEST_CAMERA_TRACE), where the
+        /// launcher traces the game's pictures it presents with the smooth camera off; else null.
+        public static string? TracePath;
+
         /// `--sandbox-present-game` (Options): the game presents its pictures itself in the
         /// sandbox, as before the launcher did (diagnosis; docs/SANDBOX.md).
         public static bool GameOption;
@@ -333,6 +337,7 @@ namespace OniMoono.Host.Sandbox
 
         public int? CameraHandOver(in OniMoono.Desktop.Vulkan.NativeAsyncCamera.Frame frame, uint timeout, out string failure)
         {
+            TestHookSeam.CameraHandingOver?.Invoke();
             try
             {
                 var s = Present();
@@ -538,10 +543,12 @@ namespace OniMoono.Host.Sandbox
             if (OperatingSystem.IsWindows() && request["handle"] is JsonValue hv && hv.TryGetValue<long>(out long handle) && handle != 0
                 && GetWindowThreadProcessId((IntPtr)handle, out int owner) != 0 && owner == childPid)
                 gameWindow = (IntPtr)handle;
-            // A restarted game finds the window of its earlier start, which takes its place again.
+            // A restarted game finds the window of its earlier start, which takes its place again
+            // and shows (its earlier start hid it as it quit).
             if (window != null)
             {
                 window.Post(new RemoteControl { Kind = RemoteControlKind.Geometry, A = x, B = y, C = w, D = h, E = flags }, []);
+                window.Post(new RemoteControl { Kind = RemoteControlKind.Show }, []);
                 return new JsonObject { ["ok"] = true };
             }
             try
@@ -637,30 +644,49 @@ namespace OniMoono.Host.Sandbox
         /// display thread shows at that moment, which the game picks and grips in.
         void Forward(RemoteInput e)
         {
-            var shown = e.Kind == RemoteKind.Button ? ShownView() : default;
+            // Not the pointer's moves: the display thread reads the system's pointer (GetCursorPos),
+            // not the window's messages. Held each 8 ms move of a posted drag woke an idle thread
+            // late again and froze the test pointer 100 to 185 ms, a drag freeze no player sees.
+            if (TestHookSeam.SandboxInputTaking is { } taking && e.Kind is RemoteKind.Key or RemoteKind.Button or RemoteKind.Scroll) taking();
+            // A pan button's press grips the view shown: the display holds it there until the
+            // steer is in, so no picture drawn meanwhile goes past it (CameraSteer.Button).
+            bool grips = e.Kind == RemoteKind.Button && e.B == 1 && e.A is 1 or 2 && camera != IntPtr.Zero;
+            var shown = grips ? Grip() : e.Kind == RemoteKind.Button ? ShownView() : default;
+            try { Steer(e, shown); }
+            finally { if (grips) ReleaseGrip(); }
+        }
+
+        void Steer(RemoteInput e, (int Generation, OniMoono.Engine.Rendering.AsyncCamera.Area View) shown)
+        {
             if (e.Kind == RemoteKind.Button && camera != IntPtr.Zero) events.TryAdd(RemotePresent.CameraViewRecord(shown.Generation, shown.View.Left, shown.View.Bottom, shown.View.Width, shown.View.Height));
             // Pan keys and the wheel move the view here at once (CameraSteer); the game
             // still gets them, numbered, and each frame says which it took.
             double now = (double)System.Diagnostics.Stopwatch.GetTimestamp() / System.Diagnostics.Stopwatch.Frequency;
+            if (e.Kind is RemoteKind.Key or RemoteKind.Button or RemoteKind.Scroll) now = steer.Ordered(now);
             bool steers = false;
             switch (e.Kind)
             {
                 case RemoteKind.Key:
-                    steers = steer.Key((int)OniMoono.Desktop.KeyMap.ToUnity((Brutal.GlfwApi.GlfwKey)e.A), e.C, now, out ushort key);
-                    (e.X, e.Y) = (now, key);
+                    // A pan key's up can count from the picture drawn last (CameraSteer.Key).
+                    double at = now;
+                    steers = steer.Key((int)(e.KeyCode ?? OniMoono.Desktop.KeyMap.ToUnity((OniMoono.Desktop.Glfw.GlfwKey)e.A)), e.C, ref at, out ushort key, e.C == 0 ? DrawnFor() : 0);
+                    (e.X, e.Y) = (at, key);
                     break;
                 case RemoteKind.Button:
-                    steers = steer.Button(e.A, e.B, now, camera != IntPtr.Zero ? shown.View : default, out ushort button);
+                    steers = steer.Button(e.A, e.B, now, camera != IntPtr.Zero ? shown.View : default, out ushort button, shown.Generation);
                     (e.X, e.Y) = (now, button);
                     break;
                 case RemoteKind.Scroll:
                     steers = steer.Scroll(e.Y, now, out ushort turn);
                     e.A = turn;
+                    e.ScrollTime = now;
                     break;
                 case RemoteKind.CursorPos when window is { Width: > 0, Height: > 0 } w:
                     steers = steer.Pointer(e.X / w.Width, e.Y / w.Height);
+                    TestHookSeam.SandboxPointer?.Invoke(-1, 0, e.X / w.Width, e.Y / w.Height);
                     break;
             }
+            if (e.Kind == RemoteKind.Button) TestHookSeam.SandboxPointer?.Invoke(e.A, e.B, 0, 0);
             events.TryAdd(e);
             if (steers) SteerCamera(now);
         }
@@ -701,8 +727,16 @@ namespace OniMoono.Host.Sandbox
             }
         }
 
-        /// `present`: the presenter thread's requests until the game closes the connection.
+        /// `present`: the presenter thread's requests until the game closes the connection. The
+        /// display thread stops with it: on its own it would go on panning by the last frame's
+        /// keys and the launcher's, with no game frame to correct it.
         public void ServePresent(Stream stream, IntPtr child, System.Net.Sockets.Socket? socket = null)
+        {
+            try { ServePresentRequests(stream, child, socket); }
+            finally { StopCamera(); }
+        }
+
+        void ServePresentRequests(Stream stream, IntPtr child, System.Net.Sockets.Socket? socket)
         {
             var b = new byte[32];
             while (true)
@@ -846,7 +880,9 @@ namespace OniMoono.Host.Sandbox
                         uint timeout = Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(frame), MutexTimeoutMilliseconds);
                         var f = System.Runtime.InteropServices.MemoryMarshal.Read<OniMoono.Desktop.Vulkan.NativeAsyncCamera.Frame>(frame.AsSpan(4));
                         string? why = CameraFrameProblem(f);
-                        if (why != null) { log($"sandbox: the game's camera frame was refused: {why}"); Fail(stream, why); return; }
+                        // The frame was read whole, so the requests after it stay in step: refused, the
+                        // game restarts its presentation, which needs this pipe.
+                        if (why != null) { log($"sandbox: the game's camera frame was refused: {why}"); Fail(stream, why); continue; }
                         if (!HandOverCamera(f, timeout, out int result, out why)) { Fail(stream, why!); continue; }
                         BinaryPrimitives.WriteInt32LittleEndian(b, 0);
                         BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(4), result);
@@ -954,6 +990,27 @@ namespace OniMoono.Host.Sandbox
             camera == IntPtr.Zero ? "no display thread" :
             // Linux: the thread sizes its swapchain from the window and the frame itself.
             OperatingSystem.IsLinux() ? SandboxCameraFrame.Problem(f, 0, 0, cameraTextureWidth, cameraTextureHeight) : SandboxCameraFrame.Problem(f, cameraWidth, cameraHeight, capacityWidth, capacityHeight);
+
+        // The refresh the display thread's last picture was drawn for; 0 before one.
+        double DrawnFor()
+        {
+            lock (steerGate)
+            {
+                if (camera == IntPtr.Zero) return 0;
+                return OperatingSystem.IsWindows() ? OniMoono.Desktop.Vulkan.NativeAsyncCamera.camera_drawn_for(camera)
+                    : OperatingSystem.IsLinux() ? OniMoono.Desktop.Vulkan.VkNativeCamera.InLauncher.DrawnFor(camera) : 0;
+            }
+        }
+
+        (int Generation, OniMoono.Engine.Rendering.AsyncCamera.Area View) Grip() =>
+            OperatingSystem.IsWindows() ? OniMoono.Desktop.Vulkan.NativeAsyncCamera.Grip()
+            : OperatingSystem.IsLinux() ? OniMoono.Desktop.Vulkan.VkNativeCamera.InLauncher.Grip() : default;
+
+        static void ReleaseGrip()
+        {
+            if (OperatingSystem.IsWindows()) OniMoono.Desktop.Vulkan.NativeAsyncCamera.Release();
+            else if (OperatingSystem.IsLinux()) OniMoono.Desktop.Vulkan.VkNativeCamera.InLauncher.Release();
+        }
 
         (int Generation, OniMoono.Engine.Rendering.AsyncCamera.Area View) ShownView()
         {
@@ -1181,7 +1238,50 @@ namespace OniMoono.Host.Sandbox
             if (Dxgi.Failed(hr)) return $"ReleaseSync(0) failed ({Dxgi.Hr(hr)})";
             if (!chain.PresentCopied(interval)) return chain.Failure;
             Count(t1 - t0, Stopwatch.GetTimestamp() - t1);
+            TracePicture();
             return null;
+        }
+
+        // The camera trace (SandboxPresent.TracePath; scripts/camera-smoothness.py) of
+        // the game's pictures this window presents, with the smooth camera off: an `O` line per
+        // picture (its DXGI present count, the time Present returned on the Stopwatch clock, and
+        // how DXGI presented the latest picture shown: 1 composed by DWM, 2 an overlay plane, 0
+        // neither, -1 unknown) and DXGI's statistics as `R` lines, as the display thread writes
+        // them. The script puts each game frame (`camera trace: G`, logged after its present) on
+        // the refresh its present reached the screen at, as it does the display thread's pictures.
+        StreamWriter? trace;
+        void* traceMedia, traceMediaFor;
+        uint traceStats;
+        int traceLines;
+
+        void TracePicture()
+        {
+            if (SandboxPresent.TracePath is not { } path || chain == null || chain.SwapChain == null) return;
+            try
+            {
+                trace ??= new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite));
+                if (traceMediaFor != chain.SwapChain)
+                {
+                    Dxgi.Release(ref traceMedia);
+                    traceMediaFor = chain.SwapChain;
+                    void* m = null;
+                    if (!Dxgi.Failed(Dxgi.QueryInterface(chain.SwapChain, Dxgi.IIDSwapChainMedia, &m))) traceMedia = m;
+                }
+                uint present = 0;
+                if (Dxgi.Failed(Dxgi.GetLastPresentCount(chain.SwapChain, &present))) return;
+                double now = (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+                Dxgi.FrameStatisticsMedia s = default;
+                int mode = -1;
+                if (traceMedia != null && !Dxgi.Failed(Dxgi.GetFrameStatisticsMedia(traceMedia, &s)) && s.PresentCount > traceStats)
+                {
+                    traceStats = s.PresentCount;
+                    mode = s.CompositionMode switch { 0 => 1, 1 => 2, _ => 0 };
+                    trace.Write(FormattableString.Invariant($"R {s.PresentCount} {s.PresentRefreshCount} {s.SyncRefreshCount} {(double)s.SyncQPCTime.QuadPart / Stopwatch.Frequency:0.000000}\n"));
+                }
+                trace.Write(FormattableString.Invariant($"O {present} {now:0.000000} {mode}\n"));
+                if (++traceLines % 60 == 0) trace.Flush();
+            }
+            catch (IOException) { }
         }
 
         bool disposed;
@@ -1193,8 +1293,10 @@ namespace OniMoono.Host.Sandbox
             events.CompleteAdding();
             StopCamera();
             ReleaseTerrain();
+            try { trace?.Dispose(); } catch (IOException) { }
             if (OperatingSystem.IsWindows())
             {
+                Dxgi.Release(ref traceMedia);
                 Dxgi.Release(ref keyedMutex);
                 Dxgi.Release(ref shared);
                 chain?.Dispose();

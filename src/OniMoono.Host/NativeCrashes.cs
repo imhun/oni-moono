@@ -24,6 +24,8 @@ namespace OniMoono.Host
         static delegate* unmanaged<char*, uint, int, char*, int> install;
         static delegate* unmanaged<uint, void> exiting;
         static delegate* unmanaged<char*, char*, void> describe;
+        static delegate* unmanaged<int, char*, int> failure;
+        static LogScrubber? hides;
         /// crash.c's hang_slot_t (Windows; crash_mac.c's on macOS): episodes, state, frame,
         /// reserved, then the line (UTF-8).
         static int* hangSlot;
@@ -57,8 +59,14 @@ namespace OniMoono.Host
             exiting = (delegate* unmanaged<uint, void>)exitingAt;
             if (NativeLibrary.TryGetExport(exe, "moono_crash_describe", out var describeAt))
                 describe = (delegate* unmanaged<char*, char*, void>)describeAt;
+            if (NativeLibrary.TryGetExport(exe, "moono_crash_failure", out var failureAt))
+                failure = (delegate* unmanaged<int, char*, int>)failureAt;
+            hides = scrubber;
             if (NativeLibrary.TryGetExport(exe, "moono_crash_hang_slot", out var hangAt))
                 hangSlot = ((delegate* unmanaged<int*>)hangAt)();
+            // The breadcrumbs (crash_common.h's crash_crumbs) in the page the watcher reads.
+            if (NativeLibrary.TryGetExport(exe, "moono_crash_crumbs", out var crumbsAt))
+                Breadcrumbs.Attach(((delegate* unmanaged<void*>)crumbsAt)());
             var prefixes = new StringBuilder();
             if (scrubber != null)
                 foreach (var (path, replacement) in HiddenFolders())
@@ -69,6 +77,7 @@ namespace OniMoono.Host
                 watching = install(log, CurrentThread(), dumps switch { "full" => 2, "off" => 0, _ => 1 }, hidden);
             Describe("version", version);
             Describe("dialog", dialog);
+            Describe("language", Launch.StartText.Code);
             // Main's return and Environment.Exit; Player.ProcessExit says so itself.
             AppDomain.CurrentDomain.ProcessExit += (_, _) => Exiting(Environment.ExitCode);
             if (Environment.GetEnvironmentVariable("ONI_MOONO_CRASH_WATCH") == "off") return "native crashes: not recorded (ONI_MOONO_CRASH_WATCH=off)";
@@ -120,7 +129,7 @@ namespace OniMoono.Host
         internal static IEnumerable<(string Path, string Replacement)> HiddenFolders()
         {
             var hidden = new List<(string, string)>(Folders());
-            if (LogScrubber.HiddenUserName(Environment.UserName) is { } user) hidden.Add((user, LogScrubber.UserText));
+            if (LogScrubber.HiddenUserName(LogScrubber.UserName()) is { } user) hidden.Add((user, LogScrubber.UserText));
             return hidden;
         }
 
@@ -150,13 +159,37 @@ namespace OniMoono.Host
             fixed (char* k = key, v = value) describe(k, v);
         }
 
+        /// The failures the crash window reports without a crash (crash_window.h's CW_FAIL_*).
+        internal enum FailureKind { Sandbox = 1, Graphics = 2, Write = 3 }
+
+        /// A failure Moono saw itself, for the crash window with its log and report buttons:
+        /// `why` in English, as the log has it (its personal folders hidden here). The window opens
+        /// once the process has ended with its own exit code; a refused write's opens at once, as
+        /// the game goes on. False when none will show (no watcher, --crash-dialog off, a test
+        /// run): the caller tells the player with a message instead.
+        public static bool Failure(FailureKind kind, string why)
+        {
+            if (failure == null) return false;
+            fixed (char* text = (hides?.Scrub(why) ?? why).ReplaceLineEndings(" ")) return failure((int)kind, text) != 0;
+        }
+
+        /// Failure for a sandbox that could not start: the launcher has no records until then
+        /// (Install), so they start here, with its log.
+        public static bool SandboxFailure(Sandbox.LaunchContext c, string why)
+        {
+            Install(c.LogPath, "off", c.HideLogPaths ? LogScrubber.ForThisMachine() : null, UpdateCheck.CurrentTag() ?? $"commit {Program.Commit()}",
+                Dialog(c.Options.CrashDialog, c.Options.RunHome));
+            return Failure(FailureKind.Sandbox, why);
+        }
+
         /// What the crash window says of the game, once its main menu is up (the language and the
         /// mods are known by then; a change of language restarts the game): the game's build, its
         /// language's code and the number of enabled mods. Read by reflection, as the host has no
         /// reference to the game's assemblies; anything missing is left out. Also the save the
         /// crash zip takes: the file SaveLoader.Load reads (before it reads it, so a crash while
         /// loading has it) and the file SaveLoader.Save writes (after), as the game's own
-        /// KCrashReporter.MOST_RECENT_SAVEFILE.
+        /// KCrashReporter.MOST_RECENT_SAVEFILE. And SaveLoader.Load's start is a colony load's for
+        /// the watcher's hangs (Breadcrumbs.LoadBegin), until the next frame.
         public static void DescribeGame()
         {
             if (describe == null) return;
@@ -167,8 +200,14 @@ namespace OniMoono.Host
             var saveLoader = AccessTools.TypeByName("SaveLoader");
             var load = saveLoader != null ? AccessTools.Method(saveLoader, "Load", [typeof(string)]) : null;
             var save = saveLoader != null ? AccessTools.Method(saveLoader, "Save", [typeof(string), typeof(bool), typeof(bool)]) : null;
-            if (load != null) harmony.Patch(load, prefix: new HarmonyMethod(typeof(NativeCrashes), nameof(SaveUsed)));
+            if (load != null) harmony.Patch(load, prefix: new HarmonyMethod(typeof(NativeCrashes), nameof(Loading)));
             if (save != null) harmony.Patch(save, postfix: new HarmonyMethod(typeof(NativeCrashes), nameof(SaveUsed)));
+        }
+
+        static void Loading(string filename)
+        {
+            if (Threads.IsMainThread) Breadcrumbs.LoadBegin();
+            SaveUsed(filename);
         }
 
         static void SaveUsed(string filename)
@@ -217,6 +256,11 @@ namespace OniMoono.Host
             Volatile.Write(ref hangSlot[2], frame);
             if (Volatile.Read(ref hangSlot[0]) != hangEpisodes) LogHang();
         }
+
+        /// The watcher's hang state (crash.c's HANG_*): HangHung once a hang's dump is written or
+        /// refused; -1 without the watcher (the test hooks' hang-update).
+        internal static int HangState => hangSlot == null ? -1 : Volatile.Read(ref hangSlot[1]);
+        internal const int HangHung = 1;
 
         /// Whether the watcher ended a hang episode not logged yet, logging it (the test hooks'
         /// hang-recover).

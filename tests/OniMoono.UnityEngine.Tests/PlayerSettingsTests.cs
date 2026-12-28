@@ -92,6 +92,21 @@ namespace OniMoono.Tests
             Assert.All(All, n => Assert.Equal(OptionSource.CommandLine, Resolve(file, ["fast-b"]).Tweaks[n].Source));
         }
 
+        /// `performance`, and `all` in older launch options, leave out a tweak that costs speed;
+        /// naming it as well turns it on.
+        [Fact]
+        public void PerformanceAndAllLeaveOutWhatCostsSpeed()
+        {
+            string[] On(params string[] values) => EffectiveOptions.Resolve(All, Changing, values, null, false, new PlayerSettings(), costingSpeed: ["off-d"]).EnabledTweaks.ToArray();
+            Assert.Equal(["fast-a", "fast-b", "slow-c"], On("performance"));
+            Assert.Equal(["fast-a", "fast-b", "slow-c"], On("all"));
+            Assert.Equal(["fast-a", "fast-b", "slow-c", "off-d"], On("all", "off-d"));
+            Assert.Equal(["fast-b", "slow-c"], On("performance", "-fast-a"));
+            Assert.Equal(["off-d"], On("off-d"));
+            Assert.Equal(["more-critter-turns"], GameTweakNames.CostingSpeed);
+            Assert.True(GameTweakNames.IsKnown("performance"));
+        }
+
         [Fact]
         public void NoneMeansNoTweaksWhateverTheFileAndDefaultsSay()
         {
@@ -264,6 +279,9 @@ namespace OniMoono.Tests
             }
         }
 
+        /// The large-pages line, which only Linux has.
+        static readonly string[] LargePagesOff = OperatingSystem.IsLinux() ? ["large pages off (default)"] : [];
+
         [Fact]
         public void TheLogSaysWhereEachOptionCameFrom()
         {
@@ -271,14 +289,12 @@ namespace OniMoono.Tests
             file.GameTweaks["fast-b"] = false;
             Assert.Equal(["game tweaks on (default): fast-a", "game tweaks off (default): slow-c, off-d", "game tweaks off (the settings file): fast-b",
                           "splash moo (default)", "frame stats off (default)", "log paths hidden (default)", "gpu default (default)", "renderer auto (default)",
-                          $"render scale {EffectiveOptions.DefaultRenderScale:0.##} (default)",
-                          "dxgi on (default)", "smooth camera off (default)", "smooth camera margin normal (default)", "stall repeats on (default)", "update check on (default)", "gc fast (default)", "auto hdr follow (default)", .. (OperatingSystem.IsWindows() ? new[] { "sandbox off (default)" } : Array.Empty<string>()), "launcher off (default)"],
+                          "dxgi on (default)", "smooth camera off (default)", "smooth camera margin normal (default)", "stall repeats on (default)", "update check on (default)", "mod safe mode on (default)", "gc fast (default)", "gc pinning auto (default)", .. LargePagesOff, "auto hdr follow (default)", .. (OperatingSystem.IsWindows() ? new[] { "dark title bar on (default)", "sandbox off (default)" } : Array.Empty<string>()), "launcher off (default)"],
                 Resolve(file).Describe().ToArray());
             file.UpdateCheck = false;
             Assert.Equal(["game tweaks from the command line (--game-tweak none): none", "splash none (the command line)", "frame stats on (the command line)",
-                           "log paths full (the command line)", "gpu default (default)", "renderer auto (default)",
-                           $"render scale {EffectiveOptions.DefaultRenderScale:0.##} (default)", "dxgi on (default)", "smooth camera off (default)", "smooth camera margin normal (default)", "stall repeats on (default)",
-                           "update check off (the settings file)", "gc fast (default)", "auto hdr follow (default)", .. (OperatingSystem.IsWindows() ? new[] { "sandbox off (default)" } : Array.Empty<string>()), "launcher off (default)"],
+                           "log paths full (the command line)", "gpu default (default)", "renderer auto (default)", "dxgi on (default)", "smooth camera off (default)", "smooth camera margin normal (default)", "stall repeats on (default)",
+                           "update check off (the settings file)", "mod safe mode on (default)", "gc fast (default)", "gc pinning auto (default)", .. LargePagesOff, "auto hdr follow (default)", .. (OperatingSystem.IsWindows() ? new[] { "dark title bar on (default)", "sandbox off (default)" } : Array.Empty<string>()), "launcher off (default)"],
                 Resolve(file, ["none"], "none", true, "full").Describe().ToArray());
         }
 
@@ -356,6 +372,21 @@ namespace OniMoono.Tests
 
         // ----- Windows, DXGI: repeats while no frame comes -----
 
+        [Fact]
+        public void LargePagesAreOffUnlessChosenAndTheFileRecordsThemOnlyWhenOn()
+        {
+            EffectiveOptions With(PlayerSettings file, bool? commandLine = null) => EffectiveOptions.Resolve(All, Changing, [], null, false, file, commandLineLargePages: commandLine);
+            var none = new Dictionary<string, bool>();
+            Assert.Equal((false, OptionSource.Default), (With(new PlayerSettings()).LargePages, With(new PlayerSettings()).LargePagesSource));
+            var saved = EffectiveOptions.Apply(new PlayerSettings(), Changing, none, null, null, largePages: true);
+            saved = PlayerSettings.Parse(saved.ToJson());
+            Assert.True(saved.LargePages);
+            Assert.Equal((true, OptionSource.SettingsFile), (With(saved).LargePages, With(saved).LargePagesSource));
+            Assert.Equal((false, OptionSource.CommandLine), (With(saved, false).LargePages, With(saved, false).LargePagesSource));
+            Assert.True(EffectiveOptions.Apply(saved, Changing, none, true, null).LargePages);
+            Assert.Null(EffectiveOptions.Apply(saved, Changing, none, null, null, largePages: false).LargePages);
+        }
+
         static EffectiveOptions WithStallRepeats(PlayerSettings file, bool? stallRepeats = null)
             => EffectiveOptions.Resolve(All, Changing, [], null, false, file, commandLineStallRepeats: stallRepeats);
 
@@ -382,6 +413,29 @@ namespace OniMoono.Tests
             Assert.False(PlayerSettings.Parse(saved.ToJson()).StallRepeats);
             Assert.Null(EffectiveOptions.Apply(saved, Changing, none, null, null, stallRepeats: true).StallRepeats);
             Assert.False(EffectiveOptions.Apply(saved, Changing, none, true, null).StallRepeats);
+        }
+
+        [Fact]
+        public void TheDarkTitleBarIsOnUnlessTurnedOff()
+        {
+            Assert.Equal((true, OptionSource.Default), (Resolve(new PlayerSettings()).DarkTitleBar, Resolve(new PlayerSettings()).DarkTitleBarSource));
+            var off = SettingsEdit.Apply(new PlayerSettings(), GameTweakNames.Rows, [GameTweakNames.DarkTitleBarRow], [0], EffectiveOptions.DefaultSandbox);
+            Assert.Equal("{\"darkTitleBar\":false}", off.ToJson(indented: false));
+            Assert.Equal((false, OptionSource.SettingsFile), (Resolve(PlayerSettings.Parse(off.ToJson())).DarkTitleBar, Resolve(off).DarkTitleBarSource));
+            Assert.Null(SettingsEdit.Apply(off, GameTweakNames.Rows, [GameTweakNames.DarkTitleBarRow], [1], EffectiveOptions.DefaultSandbox).DarkTitleBar);
+        }
+
+        [Fact]
+        public void ModSafeModeIsOnUnlessTurnedOff()
+        {
+            Assert.Equal((true, OptionSource.Default), (Resolve(new PlayerSettings()).ModSafeMode, Resolve(new PlayerSettings()).ModSafeModeSource));
+            var off = SettingsEdit.Apply(new PlayerSettings(), GameTweakNames.Rows, [GameTweakNames.ModSafeModeRow], [0], EffectiveOptions.DefaultSandbox);
+            Assert.Equal("{\"modSafeMode\":false}", off.ToJson(indented: false));
+            Assert.Equal((false, OptionSource.SettingsFile), (Resolve(PlayerSettings.Parse(off.ToJson())).ModSafeMode, Resolve(off).ModSafeModeSource));
+            Assert.Null(SettingsEdit.Apply(off, GameTweakNames.Rows, [GameTweakNames.ModSafeModeRow], [1], EffectiveOptions.DefaultSandbox).ModSafeMode);
+            // v2026.12.23.01's tweak: on is Mod Safe Mode off, and its entry goes.
+            Assert.Equal("{\"modSafeMode\":false}", PlayerSettings.Parse("{\"gameTweaks\":{\"no-mod-safe-mode\":true}}").ToJson(indented: false));
+            Assert.Null(PlayerSettings.Parse("{\"gameTweaks\":{\"no-mod-safe-mode\":false}}").ModSafeMode);
         }
 
         [Fact]

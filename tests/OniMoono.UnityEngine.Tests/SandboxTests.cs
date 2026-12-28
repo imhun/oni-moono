@@ -106,6 +106,38 @@ namespace OniMoono.Tests
                 @"C:\Users\p\AppData\LocalLow\Klei\Oxygen Not Included", @"Software\Klei\Oxygen Not Included", 1, folders ?? [],
                 readable ?? (d => d.StartsWith(@"C:\Program Files", StringComparison.Ordinal)), programs ?? (_ => null));
 
+        /// `--log`'s file outside the shared folders (#234): that file alone, never its folder.
+        [Fact]
+        public void ALogNamedOutsideTheFoldersIsSharedAlone()
+        {
+            const string log = @"C:\Users\p\AppData\Local\oni-moono\moono.log";
+            var grant = Assert.Single(SandboxPlan.Make(Inputs() with { NamedLog = log }).Grants, g => g.Target == log);
+            Assert.Equal((GrantKind.File, SandboxPlan.Modify, false, true), (grant.Kind, grant.Access, grant.Inherit, grant.Optional));
+        }
+
+        [Fact]
+        public void ANamedLogIsMadeAndOnlyOneOutsideTheWritableFoldersIsShared()
+        {
+            var root = Directory.CreateTempSubdirectory("named-log").FullName;
+            try
+            {
+                var lines = new List<string>();
+                string saves = Path.Combine(root, "saves"), log = Path.Combine(root, "new", "moono.log");
+                Assert.Null(NamedLog.Usable(null, lines));
+                Assert.Equal(log, NamedLog.Usable(log, lines));
+                Assert.True(File.Exists(log));
+                Assert.Empty(lines);
+                // A folder's path: no log can be opened there.
+                Assert.Null(NamedLog.Usable(Path.Combine(root, "new"), lines));
+                Assert.Contains("could not be opened", Assert.Single(lines));
+                Assert.Null(NamedLog.ToShare(null, [saves], false));
+                Assert.Null(NamedLog.ToShare(Path.Combine(saves, "moono.log"), [saves], false));
+                Assert.Equal(log, NamedLog.ToShare(log, [saves], false));
+                Assert.NotNull(NamedLog.ToShare(Path.Combine(root, "saves-2", "moono.log"), [saves], false));
+            }
+            finally { Directory.Delete(root, recursive: true); }
+        }
+
         /// The grant list as shipped (docs/SANDBOX.md's table): nothing of Steam's (the broker
         /// outside the sandbox talks to Steam).
         [Fact]
@@ -178,6 +210,23 @@ namespace OniMoono.Tests
             Assert.Contains(plan.Grants, g => g.Target == @"D:\Read" && g.Access == SandboxPlan.ReadExecute);
             Assert.Single(plan.Refused);
             Assert.Contains("x.exe", plan.Refused[0]);
+        }
+
+        /// A policy folder that is one the plan shares already becomes one grant with the rights
+        /// of both: a second grant would replace the first's entry (#224: the game's Documents
+        /// folder in the policy to read took its write away).
+        [Fact]
+        public void APolicyFolderTheGameSharesAlreadyKeepsItsWrite()
+        {
+            const string documents = @"C:\Users\p\Documents\Klei\OxygenNotIncluded";
+            var plan = SandboxPlan.Make(Inputs(folders: [new(documents.ToLowerInvariant() + @"\", false), new(@"D:\Read", false), new(@"d:\read", true)]));
+            var grant = Assert.Single(plan.Grants, g => g.Target.StartsWith(@"C:\Users\p\Documents", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(documents, grant.Target);
+            Assert.Equal(SandboxPlan.Modify, grant.Access);
+            Assert.Contains("the policy's folder (read)", grant.Why);
+            var read = Assert.Single(plan.Grants, g => g.Target.Equals(@"D:\Read", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(SandboxPlan.Modify, read.Access);
+            Assert.Equal(plan.Grants.Count, plan.Grants.DistinctBy(g => (g.Kind, g.Target.TrimEnd('\\').ToLowerInvariant())).Count());
         }
 
         /// Moono's own folders (its data folder, its player's) are never shared for writing,
@@ -1116,7 +1165,7 @@ namespace OniMoono.Tests
                 Assert.Equal(Path.Combine(translations, "de.po"), german.PoPath);
                 Assert.True(OniMoono.Host.Launch.PlayerLanguage.IsCode("pt_br") && OniMoono.Host.Launch.PlayerLanguage.IsCode("zh-CN") && OniMoono.Host.Launch.PlayerLanguage.IsCode("zh_klei"));
                 Assert.False(OniMoono.Host.Launch.PlayerLanguage.IsCode("..\\x") || OniMoono.Host.Launch.PlayerLanguage.IsCode("de/x") || OniMoono.Host.Launch.PlayerLanguage.IsCode("a"));
-                OniMoono.Host.Launch.StartText.Use(german.Strings);
+                OniMoono.Host.Launch.StartText.Use(german);
                 try
                 {
                     var question = OniMoono.Host.Launch.StartText.TextWithEnglish(OniMoono.Host.Launch.StartText.SandboxRunning, []);
@@ -1684,6 +1733,9 @@ namespace OniMoono.Tests
             Assert.Contains("ro /h/.local/share/Steam/ubuntu12_32/steam-runtime/lib/x86_64-linux-gnu", plan.Rules);
             Assert.DoesNotContain("ro relative", plan.Rules);
             Assert.Contains("level standard", plan.Rules);
+            // NixOS's Steam environment links /etc/ssl/certs and others into /.host-etc (#235).
+            Assert.Contains("ro /etc", plan.Rules);
+            Assert.Contains("ro /.host-etc", plan.Rules);
             Assert.Contains("ro /p/player", plan.Rules);
             Assert.Contains("ro /s/common/OxygenNotIncluded", plan.Rules);
             Assert.Contains("ro /s/workshop/content/457140", plan.Rules);
@@ -1744,6 +1796,23 @@ namespace OniMoono.Tests
             Assert.DoesNotContain(pipewireOnly.Rules, r => r.StartsWith("unix /run/user/1000/", StringComparison.Ordinal) && !r.Contains("oni-moono-sandbox-x/broker", StringComparison.Ordinal));
             Assert.DoesNotContain("sysv alsa", pipewireOnly.Rules);
             Assert.Contains(pipewireOnly.Log, l => l.Contains("so the game has no sound", StringComparison.Ordinal));
+        }
+
+        /// A PULSE_SERVER that names no server (the test players' mute, scripts/contain.sh) leaves
+        /// the game without sound: the runtime folder's server is not used in its place, as
+        /// PulseAudio's own clients don't.
+        [Fact]
+        public void APulseServerNamingNoServerMeansNoSound()
+        {
+            var inputs = LinuxInputs(SandboxLevel.Standard, new() { ["PULSE_SERVER"] = "unix:/nonexistent/oni-tests-no-audio", ["XDG_RUNTIME_DIR"] = "/run/user/1000" });
+            var muted = SandboxLinuxPlan.Make(inputs with { Exists = p => p == "/run/user/1000/pulse/native" });
+            Assert.Null(muted.SoundServer);
+            Assert.Null(muted.SoundFilter);
+            Assert.DoesNotContain(muted.Rules, r => r.Contains("/sound", StringComparison.Ordinal) || r.Contains("pulse/native", StringComparison.Ordinal));
+            Assert.Contains(muted.Log, l => l.Contains("names no server the game can reach", StringComparison.Ordinal));
+            // Unset, the runtime folder's server is the one.
+            var unset = SandboxLinuxPlan.Make(LinuxInputs(SandboxLevel.Standard, new() { ["XDG_RUNTIME_DIR"] = "/run/user/1000" }) with { Exists = p => p == "/run/user/1000/pulse/native" });
+            Assert.Equal("/run/user/1000/pulse/native", unset.SoundServer);
         }
 
         static byte[] Tags(params object[] values)
@@ -1982,9 +2051,11 @@ namespace OniMoono.Tests
         {
             var env = SandboxEnvironment.ForLinux([("HOME", "/h"), ("DISPLAY", ":0"), ("LC_ALL", "C"), ("XDG_RUNTIME_DIR", "/run/user/1"), ("LD_LIBRARY_PATH", "/s"),
                 ("SteamAppId", "457140"), ("ONI_HOST_NO_DIALOG", "1"), ("MANGOHUD", "1"), ("__NV_PRIME_RENDER_OFFLOAD", "1"), ("XMODIFIERS", "@im=ibus"),
+                ("SSL_CERT_FILE", "/etc/c.crt"), ("SSL_CERT_DIR", "/etc/certs"), ("NIX_SSL_CERT_FILE", "/etc/c.crt"), ("SSLKEYLOGFILE", "/tmp/keys"),
                 ("GH_TOKEN", "x"), ("AWS_SECRET_ACCESS_KEY", "x"), ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1/bus"), ("SSH_AUTH_SOCK", "/tmp/a"),
                 ("SteamUser", "someone"), ("home", "lower")]);
-            Assert.Equal(["DISPLAY", "HOME", "LC_ALL", "LD_LIBRARY_PATH", "MANGOHUD", "ONI_HOST_NO_DIALOG", "SteamAppId", "XDG_RUNTIME_DIR", "XMODIFIERS", "__NV_PRIME_RENDER_OFFLOAD"],
+            Assert.Equal(["DISPLAY", "HOME", "LC_ALL", "LD_LIBRARY_PATH", "MANGOHUD", "NIX_SSL_CERT_FILE", "ONI_HOST_NO_DIALOG",
+                "SSL_CERT_DIR", "SSL_CERT_FILE", "SteamAppId", "XDG_RUNTIME_DIR", "XMODIFIERS", "__NV_PRIME_RENDER_OFFLOAD"],
                 env.Keys.Order(StringComparer.Ordinal));
         }
 

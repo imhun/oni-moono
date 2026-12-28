@@ -35,6 +35,7 @@ namespace OniMoono.Host.Install
 
         public readonly string Root;
         readonly string platform;
+        public string Platform => platform;
         readonly Action<string> log;
         public VersionedInstall(string root, string platform, Action<string> log)
         {
@@ -338,19 +339,47 @@ namespace OniMoono.Host.Install
                 .OrderByDescending(v => v.Info.MinimumSupportedBuild)
                 .FirstOrDefault();
 
-        /// The versions Prune keeps: the current one, one previous (Previous) and a pinned one;
-        /// with a pin also the newest for the build (Latest), so going back to it needs no
-        /// download. At most four.
-        public HashSet<string> Kept(string current, long gameBuild, IReadOnlySet<string> subscribedDlc)
+        /// The versions a start keeps (Prune): the current one, one previous (Previous) and a
+        /// pinned one; with a pin also the newest for the build (Latest), so going back to it
+        /// needs no download. At most four. `started`: the current one has started (DropPrevious),
+        /// so the previous one is no longer kept, but the newest for the build always is (an
+        /// update installed meanwhile).
+        public HashSet<string> Kept(string current, long gameBuild, IReadOnlySet<string> subscribedDlc, bool started = false)
         {
             var keep = new HashSet<string>(StringComparer.Ordinal) { current };
-            if (Previous(current, gameBuild, subscribedDlc) is { } previous) keep.Add(previous.Name);
-            if (ReadState("pin") is { Length: > 0 } pin)
-            {
-                keep.Add(pin);
-                if (Latest(gameBuild, subscribedDlc) is { } latest) keep.Add(latest.Name);
-            }
+            if (!started && Previous(current, gameBuild, subscribedDlc) is { } previous) keep.Add(previous.Name);
+            var pin = ReadState("pin");
+            if (pin is { Length: > 0 }) keep.Add(pin);
+            if ((started || pin is { Length: > 0 }) && Latest(gameBuild, subscribedDlc) is { } latest) keep.Add(latest.Name);
             return keep;
+        }
+
+        /// Once the current version has started (the launcher or the main menu shows): the
+        /// versions kept until then in case it didn't are deleted, but a pinned one, the newest
+        /// for the build and any in use.
+        public void DropPrevious(string current, long gameBuild, IReadOnlySet<string> subscribedDlc)
+        {
+            if (!Directory.Exists(PlayerDir)) return;
+            var keep = Kept(current, gameBuild, subscribedDlc, started: true);
+            foreach (var dir in Directory.GetDirectories(PlayerDir))
+                if (Path.GetFileName(dir) is var name && IsVersionName(name) && !keep.Contains(name) && !InUse(dir)) Remove(dir, name);
+        }
+
+        /// Renamed first, so a version goes whole or not at all: on Windows a folder with a file in
+        /// use can't be renamed (the version an update was started from waits for the new one to
+        /// end, its files loaded), and is left for the next start. What a delete then leaves
+        /// behind is a leftover (Prune).
+        void Remove(string dir, string name)
+        {
+            var going = Path.Combine(PlayerDir, $"{IncomingPrefix}{name}-removed-{Environment.ProcessId}");
+            try { Directory.Move(dir, going); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log($"install: version {name} stays until a later start: {e.Message}");
+                return;
+            }
+            TryDelete(going);
+            log($"install: removed version {name}");
         }
 
         /// Deletes every version but the kept ones (Kept), and leftover bootstrap and incoming
@@ -367,8 +396,8 @@ namespace OniMoono.Host.Install
                 if (name.StartsWith(IncomingPrefix, StringComparison.Ordinal) && name.EndsWith("-" + Environment.ProcessId, StringComparison.Ordinal)) continue;
                 if (InUse(dir)) continue;
                 if (leftover && !name.StartsWith(IncomingPrefix, StringComparison.Ordinal) && Directory.GetLastWriteTimeUtc(dir) > DateTime.UtcNow.AddMinutes(-1)) continue;
-                TryDelete(dir);
-                if (!Directory.Exists(dir) && !leftover) log($"install: removed version {name}");
+                if (leftover) TryDelete(dir);
+                else Remove(dir, name);
             }
         }
     }

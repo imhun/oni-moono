@@ -81,6 +81,12 @@ namespace OniMoono.Engine.Rendering
         /// render the light buffer each for themselves.
         public virtual bool CaptureTileShaders => true;
 
+        /// The atlas textures the device's program for the Duplicants' animations
+        /// (`Klei/BatchedAnimationHuman`) reads: the game's 13, or 16 where it draws the program
+        /// with three more (HumanAtlases; the game tweak fix-duplicant-atlases gives the game that
+        /// number).
+        public virtual int MaxHumanAtlases => 13;
+
         /// Cameras drawing to the screen draw into a screen-sized render texture of the frame
         /// renderer's, with a render texture's conventions, which is drawn into the back buffer
         /// before the overlay canvases (FrameRenderer.CameraScreen), as the original does on
@@ -181,15 +187,23 @@ namespace OniMoono.Engine.Rendering
         /// a device may record them in parallel, with the same result.
         public virtual void DrawQueue(List<DrawItem> items)
         {
-            foreach (var d in items) Draw(new DrawRequest(d.Mesh, d.SubMesh, d.ObjectToWorld, d.Material, d.Pass, d.Properties, d.Keywords, Mirrored: d.Mirrored));
+            foreach (var d in items) Draw(new DrawRequest(d.Mesh, d.SubMesh, d.ObjectToWorld, d.Material, d.Pass, d.Properties, d.Keywords, Mirrored: d.Mirrored, MaskInteraction: d.MaskInteraction));
         }
 
         /// Diagnostics (ONI_RENDER_TIMING): how the device recorded its draw queues since the
         /// last call; null when it has nothing to say.
         public virtual string TakeQueueCounters(int frames) => null;
 
-        /// Draws GL immediate-mode geometry with the pass activated by SetPass.
-        public abstract void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<ImmediateVertex> vertices, Matrix4x4 modelView, Matrix4x4 projection);
+        /// Draws GL immediate-mode geometry with the pass activated by SetPass. `data` holds the
+        /// vertices one after another: ImmediateVertex.Floats floats each (position, color, eight
+        /// texture coordinates), or ImmediateVertex.CompactFloats when `compact` (position and
+        /// color, every texture coordinate zero). The span is the caller's again on return.
+        public abstract void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<float> data, bool compact, Matrix4x4 modelView, Matrix4x4 projection);
+
+        /// The same for whole vertices (blits, IMGUI): their fields are the floats of the full
+        /// layout, in order.
+        public void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<ImmediateVertex> vertices, Matrix4x4 modelView, Matrix4x4 projection)
+            => DrawImmediate(primitive, System.Runtime.InteropServices.MemoryMarshal.Cast<ImmediateVertex, float>(vertices), false, modelView, projection);
 
         /// Draws a mesh's sub-mesh (-1: every sub-mesh, in order) with the pass activated by
         /// SetPass, placed by objectToWorld under that view and projection (Graphics.DrawMeshNow).
@@ -320,8 +334,9 @@ namespace OniMoono.Engine.Rendering
     /// Keywords: enabled in addition to the material's and the global ones (UI rect clipping).
     /// Pass -1 draws the forward-rendering passes of the active subshader, or every pass when
     /// AllPasses is set (Graphics.Blit). Mirrored: a MeshRenderer whose transform mirrors
-    /// (DrawItem.Mirrored), drawn with its triangle winding turned over.
-    internal readonly record struct DrawRequest(MeshNative Mesh, int SubMesh, Matrix4x4 ObjectToWorld, Material Material, int Pass, PropertySheet Properties, string[] Keywords = null, bool AllPasses = false, bool Mirrored = false);
+    /// (DrawItem.Mirrored), drawn with its triangle winding turned over. MaskInteraction: a
+    /// SpriteRenderer's (DrawItem.MaskInteraction).
+    internal readonly record struct DrawRequest(MeshNative Mesh, int SubMesh, Matrix4x4 ObjectToWorld, Material Material, int Pass, PropertySheet Properties, string[] Keywords = null, bool AllPasses = false, bool Mirrored = false, int MaskInteraction = 0);
 
     /// GL.Begin modes (GL.TRIANGLES = 4, TRIANGLE_STRIP = 5, QUADS = 7, LINES = 1, LINE_STRIP = 2).
     internal enum ImmediatePrimitive
@@ -333,12 +348,38 @@ namespace OniMoono.Engine.Rendering
         Quads = 7,
     }
 
+    /// A GL.Begin vertex: its fields are the 39 floats of the full immediate layout, in order.
     internal struct ImmediateVertex
     {
         public Vector3 Position;
         public Color Color;
         /// Texture coordinates per unit (GL.MultiTexCoord); unit 0 is GL.TexCoord.
         public Vector4 Uv0, Uv1, Uv2, Uv3, Uv4, Uv5, Uv6, Uv7;
+
+        /// Floats of a vertex in the full layout (position, color, eight texture coordinates)
+        /// and in the compact one (position and color: every texture coordinate zero).
+        public const int Floats = 3 + 4 + 32, CompactFloats = 3 + 4;
+
+        /// `count` vertices of `data` in the full layout into `into` (count * Floats floats):
+        /// copied, or each compact one followed by its 32 zero texture coordinates.
+        public static unsafe void CopyFull(ReadOnlySpan<float> data, bool compact, int count, Span<float> into)
+        {
+            if (!compact)
+            {
+                data[..(count * Floats)].CopyTo(into);
+                return;
+            }
+            if (into.Length < count * Floats || data.Length < count * CompactFloats) throw new ArgumentException("immediate data too short");
+            fixed (float* source = data, target = into)
+            {
+                byte* s = (byte*)source, t = (byte*)target;
+                for (int i = 0; i < count; i++, s += CompactFloats * 4, t += Floats * 4)
+                {
+                    System.Runtime.CompilerServices.Unsafe.CopyBlockUnaligned(t, s, CompactFloats * 4);
+                    System.Runtime.CompilerServices.Unsafe.InitBlockUnaligned(t + CompactFloats * 4, 0, (Floats - CompactFloats) * 4);
+                }
+            }
+        }
     }
 
     /// Unity's null graphics device (-nographics): it accepts all work and produces nothing; no
@@ -365,7 +406,7 @@ namespace OniMoono.Engine.Rendering
         public override void Clear(bool color, bool depth, Color backgroundColor, float depthValue) { }
         protected override void ApplyCamera(in CameraConstants camera) { }
         public override void Draw(in DrawRequest draw) { }
-        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<ImmediateVertex> vertices, Matrix4x4 modelView, Matrix4x4 projection) { }
+        public override void DrawImmediate(ImmediatePrimitive primitive, ReadOnlySpan<float> data, bool compact, Matrix4x4 modelView, Matrix4x4 projection) { }
         public override void DrawMeshNow(MeshNative mesh, int subMesh, Matrix4x4 objectToWorld, Matrix4x4 view, Matrix4x4 projection) { }
         public override void Present() { }
     }

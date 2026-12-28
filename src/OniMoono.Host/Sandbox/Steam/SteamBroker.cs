@@ -99,7 +99,8 @@ namespace OniMoono.Host.Sandbox.Steam
         /// before they are moved. Lines for the game's log in `lines`, the broker's own later in
         /// `launcherLog`.
         public static SteamBroker Start(IReadOnlyDictionary<string, string> nativeOverrides, SandboxPolicy policy, SandboxLevel level, string dataDir, string? workshop,
-            string[] writable, string[] readable, string staging, List<string> lines, List<string> launcherLog, string? privateFolder = null)
+            string[] writable, string[] readable, string staging, List<string> lines, List<string> launcherLog, string? privateFolder = null,
+            IReadOnlyList<string>? gameArguments = null)
         {
             SteamLayout.Use();
             var library = nativeOverrides.TryGetValue(SteamStandIn.BoundName, out var double_) ? double_ : SteamRecord.GameLibrary(dataDir);
@@ -129,6 +130,7 @@ namespace OniMoono.Host.Sandbox.Steam
                 WorkshopRoots = workshop != null ? GrantedPaths.Normalize([workshop]) : [],
                 OpenEntries = () => policy.OpenEntries(level),
                 PublicLobbies = policy.SteamPublicLobbies,
+                LaunchArguments = gameArguments ?? [],
                 Staging = staging,
                 Deliver = (from, to) => SteamDelivery.Deliver(from, to, realRoots),
             };
@@ -258,6 +260,25 @@ namespace OniMoono.Host.Sandbox.Steam
                 return (peer, *(uint*)(info + SteamChecks.OffsetOf("SteamNetConnectionInfo_t", "m_hListenSocket")));
             });
 
+        /// The player's friends (at most 2,000), each one's game's lobby.
+        public bool FriendInLobby(ulong lobby)
+        {
+            int n = (int)Value("SteamAPI_ISteamFriends_GetFriendCount", 0x04 /* k_EFriendFlagImmediate */);
+            int size = SteamExports.SizeOf("FriendGameInfo_t"), at = SteamChecks.OffsetOf("FriendGameInfo_t", "m_steamIDLobby");
+            for (int i = 0; i < n && i < 2000; i++)
+            {
+                ulong friend = Value("SteamAPI_ISteamFriends_GetFriendByIndex", (ulong)i, 0x04);
+                ulong theirs = Own("SteamAPI_ISteamFriends_GetFriendGamePlayed", [friend, 0], c => c.Buffer(2, size),
+                    (c, r) => c != null && (byte)r.Value != 0 ? *(ulong*)(c.Pointer(2) + at) : 0);
+                if (theirs == lobby) return true;
+            }
+            return false;
+        }
+
+        public string? LaunchCommandLine() =>
+            Own("SteamAPI_ISteamApps_GetLaunchCommandLine", [0, 1024], c => c.Buffer(1, 1024),
+                (c, r) => c != null && (int)r.Value > 0 ? Marshal.PtrToStringUTF8((nint)c.Pointer(1)) : null);
+
         public ulong ConnectionPeer(uint connection) => Connection(connection).Peer;
         public uint ConnectionListenSocket(uint connection) => Connection(connection).Socket;
 
@@ -327,6 +348,12 @@ namespace OniMoono.Host.Sandbox.Steam
                 int channel = BitConverter.ToInt32(message, 3);
                 if (channel is >= 0 and <= SteamChecks.MostChannel) lock (Core.Sync) Core.Checks.P2PChannels.Add(channel);
             }
+            else if (message[2] == 2 && message.Length >= 7)
+            {
+                int channel = BitConverter.ToInt32(message, 3);
+                lock (Core.Sync)
+                    if (Core.Checks.UserChannels.Count < SteamChecks.MostUserChannels) Core.Checks.UserChannels.Add(channel);
+            }
             return [SteamWire.Done];
         }
 
@@ -342,6 +369,7 @@ namespace OniMoono.Host.Sandbox.Steam
                     lock (pumping)
                     {
                         Callbacks();
+                        Core.PutMade(shared);
                         Network();
                         if (frame % 3 == 0) Input();
                         if (frame % 50 == 0) shared.Overlay = (byte)Value("SteamAPI_ISteamUtils_IsOverlayEnabled") != 0;
@@ -408,16 +436,18 @@ namespace OniMoono.Host.Sandbox.Steam
         void Network()
         {
             uint[] groups, single;
-            int[] channels;
+            int[] channels, userChannels;
             lock (Core.Sync)
             {
                 var c = Core.Checks;
                 groups = c.PollGroups.ToArray();
                 single = c.Connections.Where(x => !c.ConnectionGroup.ContainsKey(x)).ToArray();
                 channels = c.P2PChannels.ToArray();
+                userChannels = c.UserChannels.ToArray();
             }
-            foreach (var g in groups) Receive("SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnPollGroup", g, true);
-            foreach (var conn in single) Receive("SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnConnection", conn, false);
+            foreach (var g in groups) Receive("SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnPollGroup", g, SteamStandIn.ByGroup);
+            foreach (var conn in single) Receive("SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnConnection", conn, SteamStandIn.ByConnection);
+            foreach (var channel in userChannels) Receive("SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel", (uint)channel, SteamStandIn.ByUserChannel);
             foreach (var channel in channels)
                 for (int n = 0; n < 256; n++)
                 {
@@ -440,7 +470,10 @@ namespace OniMoono.Host.Sandbox.Steam
                 }
         }
 
-        void Receive(string export, uint key, bool group)
+        /// Up to 64 messages from `export` (a connection's, a poll group's or a networking
+        /// messages channel's, `by` which: SteamStandIn.By*) into the ring, each copied out of
+        /// Steam's message (its size bounded) and Steam's released.
+        void Receive(string export, uint key, int by)
         {
             const int Most = 64;
             var release = SteamExports.IndexOf("SteamAPI_SteamNetworkingMessage_t_Release");
@@ -458,7 +491,7 @@ namespace OniMoono.Host.Sandbox.Steam
                     var data = (byte*)*(nint*)(m + SteamChecks.OffsetOf("SteamNetworkingMessage_t", "m_pData"));
                     head.Clear();
                     BitConverter.TryWriteBytes(head, key);
-                    BitConverter.TryWriteBytes(head[4..], group ? 1 : 0);
+                    BitConverter.TryWriteBytes(head[4..], by);
                     BitConverter.TryWriteBytes(head[8..], *(uint*)(m + SteamChecks.OffsetOf("SteamNetworkingMessage_t", "m_conn")));
                     BitConverter.TryWriteBytes(head[12..], *(int*)(m + SteamChecks.OffsetOf("SteamNetworkingMessage_t", "m_nChannel")));
                     BitConverter.TryWriteBytes(head[16..], *(int*)(m + SteamChecks.OffsetOf("SteamNetworkingMessage_t", "m_nFlags")));

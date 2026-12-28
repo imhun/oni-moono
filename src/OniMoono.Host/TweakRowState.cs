@@ -20,22 +20,21 @@ namespace OniMoono.Host
                 GameTweakNames.LogPathsRow => (Flag(effective.HideLogPaths), effective.LogPathsSource == OptionSource.CommandLine, Flag(EffectiveOptions.DefaultLogPaths == "hidden")),
                 GameTweakNames.GpuRow => Choice(row, effective.Gpu, effective.GpuSource == OptionSource.CommandLine, file.Gpu, EffectiveOptions.DefaultGpu),
                 GameTweakNames.RendererRow => Choice(row, effective.Renderer, effective.RendererSource == OptionSource.CommandLine, file.Renderer, EffectiveOptions.DefaultRenderer),
-                GameTweakNames.RenderScaleRow => Choice(row,
-                    effective.RenderScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
-                    effective.RenderScaleSource == OptionSource.CommandLine,
-                    file.RenderScale?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
-                    EffectiveOptions.DefaultRenderScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)),
                 GameTweakNames.DxgiRow => (Flag(effective.Dxgi), effective.DxgiSource == OptionSource.CommandLine, Flag(EffectiveOptions.DefaultDxgi)),
                 GameTweakNames.AsyncCameraRow => (Flag(effective.AsyncCamera), effective.AsyncCameraSource == OptionSource.CommandLine, Flag(EffectiveOptions.DefaultAsyncCamera)),
                 GameTweakNames.SmoothCameraMarginRow => Choice(row, effective.SmoothCameraMargin, effective.SmoothCameraMarginSource == OptionSource.CommandLine,
                     file.SmoothCameraMargin, EffectiveOptions.DefaultSmoothCameraMargin),
                 GameTweakNames.StallRepeatsRow => (Flag(effective.StallRepeats), effective.StallRepeatsSource == OptionSource.CommandLine, Flag(EffectiveOptions.DefaultStallRepeats)),
                 GameTweakNames.UpdateCheckRow => (Flag(effective.UpdateCheck), false, Flag(EffectiveOptions.DefaultUpdateCheck)),
+                GameTweakNames.ModSafeModeRow => (Flag(effective.ModSafeMode), false, Flag(EffectiveOptions.DefaultModSafeMode)),
                 GameTweakNames.GcRow => Choice(row, effective.Gc, effective.GcSource == OptionSource.CommandLine, file.Gc, EffectiveOptions.DefaultGc),
+                GameTweakNames.LargePagesRow => (Flag(effective.LargePages), effective.LargePagesSource == OptionSource.CommandLine, Flag(EffectiveOptions.DefaultLargePages)),
+                GameTweakNames.GcPinningRow => Choice(row, effective.GcPinning, effective.GcPinningSource == OptionSource.CommandLine, file.GcPinning, EffectiveOptions.DefaultGcPinning),
                 // Chosen in the launcher only: the game shows the level it runs at.
                 GameTweakNames.SandboxRow => (Math.Max(0, Array.IndexOf(row.Choices!, effective.Sandbox)), true, Array.IndexOf(row.Choices!, EffectiveOptions.DefaultSandbox)),
                 // The sandbox needs the launcher: on and locked while the game runs in it.
                 GameTweakNames.LauncherRow => (Flag(effective.Launcher || SandboxOn(effective)), effective.LauncherSource == OptionSource.CommandLine || SandboxOn(effective), Flag(EffectiveOptions.DefaultLauncher)),
+                GameTweakNames.DarkTitleBarRow => (Flag(effective.DarkTitleBar), false, Flag(EffectiveOptions.DefaultDarkTitleBar)),
                 GameTweakNames.AutoHdrRow => Choice(row, effective.AutoHdr, effective.AutoHdrSource == OptionSource.CommandLine, file.AutoHdr, EffectiveOptions.DefaultAutoHdr),
                 var name => (Flag(effective.Tweaks[name].On), effective.Tweaks[name].Source == OptionSource.CommandLine,
                     Flag(EffectiveOptions.DefaultOn(name, GameTweakNames.OffByDefault))),
@@ -68,12 +67,25 @@ namespace OniMoono.Host
         {
             if (row.Requires == null) return null;
             var needed = Array.Find(GameTweakNames.Rows, r => r.Id == row.Requires)!;
-            return valueOf(needed) == 0 ? needed : null;
+            int value = valueOf(needed);
+            return RequiredValue(row) is var wanted && (wanted < 0 ? value == 0 : value != wanted) ? needed : null;
+        }
+
+        /// The value of its required row a row needs: -1 for a toggle's on, else the index of
+        /// RequiresChoice in that row's choices.
+        public static int RequiredValue(TweakInfo row)
+        {
+            if (row.RequiresChoice == null) return -1;
+            var needed = Array.Find(GameTweakNames.Rows, r => r.Id == row.Requires)!;
+            return Array.IndexOf(needed.Choices!, row.RequiresChoice);
         }
 
         /// For the in-game screen: each row's required row as its index in `rows`, -1 for none.
         public static int[] RequiredIndexes(TweakInfo[] rows) =>
             Array.ConvertAll(rows, r => r.Requires == null ? -1 : Array.FindIndex(rows, n => n.Id == r.Requires));
+
+        /// For the in-game screen: each row's RequiredValue (-1 for none, or a toggle's on).
+        public static int[] RequiredValues(TweakInfo[] rows) => Array.ConvertAll(rows, RequiredValue);
 
         static bool SandboxOn(EffectiveOptions effective) => effective.Sandbox != EffectiveOptions.DefaultSandbox;
 

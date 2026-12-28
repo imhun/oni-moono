@@ -68,8 +68,9 @@ namespace OniMoono.Engine.Rendering
         // The trajectory the display thread got with the last game frame, kept on the game's
         // thread from the same scenes (NoteScene), for ShownAt and ShownView.
         static readonly AsyncCameraMotion gameMotion = new();
+        internal static bool IsGameMotion(AsyncCameraMotion m) => ReferenceEquals(m, gameMotion);
         static int notedGeneration = -1, notedFrame = -1, notedHeight;
-        static bool notedSteers;
+        static bool notedSteers, notedWallClockPan;
         // From the frame's input to its handover to the display thread, the last frame's (s).
         static double notedLatency;
 
@@ -78,11 +79,15 @@ namespace OniMoono.Engine.Rendering
         {
             if (scene.SampleTime <= 0) return;
             gameMotion.Sample(generation, frame, scene, scene.SampleTime);
+            wheelTime = 0;
+            turns = 0;
+            notedWheel = (scene.CameraKeys & 2) != 0;
             (notedGeneration, notedFrame, notedHeight) = (generation, frame, scene.PixelHeight);
             double now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
             notedLatency = Math.Clamp(now - scene.SampleTime, 0, .25);
             // CameraSteer's conditions: the keys move the camera; a frame with a grip
             // (Frame.DragButton) follows the pointer until the button's up.
+            notedWallClockPan = scene.WallClockPan;
             notedSteers = (scene.CameraKeys & 1) != 0;
             // The grip the frame hands over (FrameGrip, the display's and the launcher's
             // Frame.Anchor): a world edge's correction included.
@@ -92,33 +97,8 @@ namespace OniMoono.Engine.Rendering
         // Keep the world point and the pointer separately. The zoom can change before the up.
         internal readonly record struct GrabTime(double Time, int Grab, float X, float Y, float U = .5f, float V = .5f);
         static readonly List<GrabTime> grabTimes = new();
-        static int grabButton;
-        static float gripX, gripY;
         static Grip notedGrip;
-
-        /// A pointer button from the sandbox's launcher at its `time` (GLFW's button: 1 right, 2
-        /// middle; `u`, `v` the pointer, 0..1 from the left and the bottom), in the view it sent
-        /// with it (PointerSnapshot): as CameraSteer.Button, a pan button grips the world
-        /// there from its time. Game thread.
-        public static void SteerGrab(int button, bool down, double time, float u, float v)
-        {
-            if (button is not (1 or 2) || !double.IsFinite(time)) return;
-            if (down)
-            {
-                var view = PointerSnapshot().View;
-                if (grabButton != 0 || !view.Valid || !(u is >= 0 and <= 1 && v is >= 0 and <= 1)) return;
-                grabButton = button;
-                (gripX, gripY) = (view.Left + u * view.Width, view.Bottom + v * view.Height);
-                NoteGrab(new(time, 1, gripX, gripY));
-            }
-            else if (grabButton == button)
-            {
-                grabButton = 0;
-                if (!float.IsFinite(u)) u = .5f;
-                if (!float.IsFinite(v)) v = .5f;
-                NoteGrab(new(time, -1, gripX, gripY, u, v));
-            }
-        }
+        static bool timedGrip;
 
         static void NoteGrab(GrabTime g)
         {
@@ -130,30 +110,51 @@ namespace OniMoono.Engine.Rendering
         // The grabs noted, and those a frame landed on (ShownAfterGrab).
         static long grabCount, grabLanded;
 
-        /// The launcher holds a pan button (SteerGrab): the keys it steers wait for the button's up.
-        public static bool LauncherGrips => grabButton != 0;
+        /// A pan button steered from its input time holds the keys until the button's up.
+        public static bool LauncherGrips => timedGrip;
 
-        /// For the first frame after a pan button's down or up in the sandbox's launcher, at or
-        /// before `time`: where the launcher showed the view then (ShownAt: held from the down's
+        /// For the first frame after a timed pan button's down or up at or before
+        /// `time`: where the display showed the view then (held from the down's
         /// time; from the up's, at the view's center the pointer left, with the pans held), and
         /// whether the button went down. Once per button. Else null. Game thread.
-        public static (Vector4 Shown, bool Down)? ShownAfterGrab(double time)
+        public static (Vector4 Shown, float Size, bool Down, bool Restarted)? ShownAfterGrab(double time, float targetSize)
         {
             if (grabTimes.Count == 0 || grabLanded == grabCount || grabTimes[^1].Time > time) return null;
             long fresh = grabCount - grabLanded;
             grabLanded = grabCount;
             var last = grabTimes[^1];
             // An up needs the grip the last frame had, or its down in the same frame.
-            if (last.Grab < 0 && notedGrip.Button == 0 && !(fresh >= 2 && grabTimes.Count >= 2 && grabTimes[^2].Grab > 0)) return null;
-            return ShownAt(time) is Vector4 shown ? (shown, last.Grab > 0) : null;
+            if (last.Grab < 0 && notedGrip.Button == 0 && !(fresh >= 2 && grabTimes.Count >= 2 && grabTimes[^2].Grab > 0)) return Untraced(time, last, "no grip");
+            // The release changed the path even when a zoom is still converging.
+            // Land position and scale together once, including a path that has
+            // just settled. A new zoom target or flight belongs to the game.
+            if (!SteeredByLauncher || !notedSteers || !ShownPath(time, out var path) || path.To.Size != targetSize) return Untraced(time, last, "path");
+            if (SampleShown(path, time) is not { } shown) return Untraced(time, last, "sample");
+            bool down = last.Grab > 0;
+            if (TracePaths)
+                EngineLog.Engine(FormattableString.Invariant(
+                    $"camera trace: U {time:0.000000} {last.Time:0.000000} {last.Grab} {fresh} {shown.Pan.x:0.00000} {shown.Pan.y:0.00000} {shown.Size:0.00000} {shown.Pan.z:0.00000} {shown.Pan.w:0.00000} {path.Start:0.000000} {path.FrameTime:0.0000} {path.DriveX:0} {path.DriveY:0}"));
+            return (shown.Pan, shown.Size, down, down && fresh > 1 && releasePending);
+        }
+
+        /// The test hooks' camera trace (TestCameraTrace sets it): in Player.log a
+        /// `camera trace: U` line for each pan button a frame lands on (`U-`: none, and why), an
+        /// `M` line for each trajectory a frame hands over and a `T` line for each camera target
+        /// the game set.
+        public static bool TracePaths;
+
+        static (Vector4, float, bool, bool)? Untraced(double time, GrabTime last, string why)
+        {
+            if (TracePaths) EngineLog.Engine(FormattableString.Invariant($"camera trace: U- {time:0.000000} {last.Time:0.000000} {last.Grab} {why}"));
+            return null;
         }
 
         /// The sandbox's launcher presents and steers the view (GlfwPlatform sets it each frame):
         /// ShownAt and ShownAfterGrab answer then only.
         public static bool SteeredByLauncher;
 
-        /// In the sandbox, when each pan key (left, right, up, down: AsyncCameraView.PanKeyTime)
-        /// last went down and up in the launcher's window (Stopwatch seconds, NaN: unknown).
+        /// When each pan action (left, right, up, down: AsyncCameraView.PanKeyTime)
+        /// started and ended in the launcher or raw input (Stopwatch seconds, NaN: unknown).
         public static Func<int, (double Down, double Up)> PanKeyTime;
 
         // Whether the pan key `slot` was down at `time` by its times; null when unknown.
@@ -164,14 +165,36 @@ namespace OniMoono.Engine.Rendering
             return down <= time && !(up >= down && up <= time);
         }
 
+        // The display steers the wheel at the event, not at the frame that takes it.
+        // As in CameraSteer, repeated turns of the same sign start one zoom. The target
+        // and anchor come from the game, only if it accepted a zoom this frame.
+        static double wheelTime;
+        static float turns;
+        static bool notedWheel;
+
+        public static void SteerWheel(double delta, double time)
+        {
+            if (!notedWheel || !float.IsFinite((float)delta) || !(time > 0) || !double.IsFinite(time)) return;
+            int before = Math.Sign(turns);
+            turns += (float)delta;
+            if (Math.Sign(turns) != before) wheelTime = time;
+        }
+
+        internal readonly record struct Wheel(double Time, Vector4 Zoom);
+
         // The trajectory the display thread follows at `time`: the last game frame's, and in the
         // sandbox, the pan keys pressed and let go since, each from its time, as the launcher
         // steers it (CameraSteer.Steer). False before the first frame.
-        static bool ShownPath(double time, out CameraTrajectory path)
+        static bool ShownPath(double time, out CameraTrajectory path, Vector4? zoom = null)
         {
             path = gameMotion.Path;
             if (notedFrame < 0) return false;
-            if (PanKeyTime != null && notedSteers) path = SteerByKeys(path, time, notedHeight, PanKeyTime, grabTimes, notedGrip);
+            if (PanKeyTime != null && notedSteers && SteeredByLauncher)
+            {
+                var wheel = zoom is { } z && wheelTime > path.Start && wheelTime <= time && turns * (path.To.Size - z.z) > 0
+                    ? new Wheel(wheelTime, z) : default;
+                path = SteerByKeys(path, time, notedHeight, PanKeyTime, grabTimes, notedGrip, wheel);
+            }
             return true;
         }
 
@@ -183,7 +206,7 @@ namespace OniMoono.Engine.Rendering
         /// CameraSteer, the up holds the frame's grip (its anchor, with a world edge's
         /// correction), else the down's.
         internal static CameraTrajectory SteerByKeys(CameraTrajectory path, double time, int height, Func<int, (double Down, double Up)> keyTime,
-            IReadOnlyList<GrabTime> grabs = null, Grip held = default)
+            IReadOnlyList<GrabTime> grabs = null, Grip held = default, Wheel wheel = default)
         {
             bool gripped = held.Button != 0;
             float anchorX = held.X, anchorY = held.Y;
@@ -191,20 +214,26 @@ namespace OniMoono.Engine.Rendering
             bool known = false;
             for (int d = 0; d < 4 && !known; d++) known = HeldAt(keyTime, d, time) != null;
             int grabCount = grabs?.Count ?? 0;
-            if (!known && grabCount == 0) return path;
-            // Key changes (-1) and grabs (their index), by time.
-            Span<(double Time, int Grab)> changes = stackalloc (double, int)[9 + 16];
+            bool turn = wheel.Time > 0 && wheel.Time > path.Start && wheel.Time <= time;
+            if (!known && grabCount == 0 && !turn) return path;
+            // Wheel (-2), key changes (-1) and grabs (their index), by time.
+            Span<(double Time, int Grab)> changes = stackalloc (double, int)[10 + 16];
             int n = 0;
             changes[n++] = (path.Start, -1);
+            if (turn) changes[n++] = (wheel.Time, -2);
             for (int d = 0; d < 4 && known; d++)
             {
                 var (down, up) = keyTime(d);
                 if (down > path.Start && down <= time) changes[n++] = (down, -1);
-                if (up > path.Start && up <= time) changes[n++] = (up, -1);
+                // An up already taken counts from its time even when that is ahead of `time` (the
+                // sandbox's launcher counts it from the refresh its last picture was drawn for,
+                // CameraSteer.Key): the frame that took it hands over the release (WithKeys
+                // ends the drive at that step's end, which moves nothing before it).
+                if (up > path.Start && (up <= time || up >= down)) changes[n++] = (up, -1);
             }
             for (int i = 0; i < grabCount && n < changes.Length; i++)
                 if (grabs[i].Time > path.Start && grabs[i].Time <= time) changes[n++] = (grabs[i].Time, i);
-            changes[..n].Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : a.Grab.CompareTo(b.Grab));
+            if (n > 1) changes[..n].Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : a.Grab.CompareTo(b.Grab));
             bool driving = path.DriveFrames > 0;
             int x = driving ? (int)path.DriveX : 0, y = driving ? (int)path.DriveY : 0;
             for (int i = 0; i < n; i++)
@@ -212,6 +241,15 @@ namespace OniMoono.Engine.Rendering
                 double at = changes[i].Time;
                 int dx = known ? (HeldAt(keyTime, 1, at) == true ? 1 : 0) - (HeldAt(keyTime, 0, at) == true ? 1 : 0) : x;
                 int dy = known ? (HeldAt(keyTime, 2, at) == true ? 1 : 0) - (HeldAt(keyTime, 3, at) == true ? 1 : 0) : y;
+                if (changes[i].Grab == -2)
+                {
+                    if (!gripped)
+                    {
+                        var z = wheel.Zoom;
+                        path = path.WithZoom(at, height, z.x, z.y, z.z, z.w);
+                    }
+                    continue;
+                }
                 if (changes[i].Grab >= 0)
                 {
                     var g = grabs[changes[i].Grab];
@@ -237,24 +275,73 @@ namespace OniMoono.Engine.Rendering
                     continue;
                 }
                 if (gripped || (dx == x && dy == y)) continue;
+                // Ahead of `time`, only a release that keeps the path's start: a rebase there
+                // would start the path after the time it is read at.
+                if (at > time && (dx != 0 || dy != 0 || path.Releasing(at) is null)) break;
                 (x, y) = (dx, dy);
-                float kx = dx, ky = dy;
-                path = path.Rebase(at, height, q => q with { DriveX = kx, DriveY = ky, DriveFrames = kx == 0 && ky == 0 ? 0 : float.PositiveInfinity });
+                path = path.WithKeys(at, height, dx, dy);
             }
             return path;
         }
 
-        /// Where the display thread showed a key pan at `time` (the camera's position and the
-        /// pan it has left, x, y, z, w): in the sandbox the game lands a key pan's frames there
-        /// (AsyncCameraView.AccountForHeldPan). Null when the display does not follow the
-        /// camera's rule at a steady size then. Game thread.
-        public static Vector4? ShownAt(double time)
+        // A position-only sample is valid only at a steady scale.
+        public static Vector4? ShownAt(double time) => ShownMotion(time, null)?.Pan;
+
+        // A released pan's rest stays where a late frame lands (ShownMotion) this long after it.
+        const double ReleasedRest = 1;
+
+        /// Where the display moved the camera by input time, including the remaining pan.
+        /// A wheel zoom approaches its target asymptotically. Even after it looks settled
+        /// the size can stay a few ulps away. Continue the same target, not a new zoom or
+        /// a flight, and take position and size from the same step.
+        internal static (Vector4 Pan, float Size)? ShownMotion(double time, Vector4? zoom)
         {
-            if (!SteeredByLauncher || !ShownPath(time, out var path) || !(path.FrameTime > 0) || path.Flight != 0 || path.To.Size != path.From.Size ||
-                time < path.Start || !path.StateAt(time, out var s)) return null;
-            lock (gate) shownPaths[shownNext++ & (shownPaths.Length - 1)] = (time, path);
-            return new Vector4(s.X, s.Y, s.PanX, s.PanY);
+            // Without raw input there are no events to replay, but a held pan still
+            // follows the native display's trajectory between game frames.
+            if (!SteeredByLauncher && (!notedWallClockPan || !zoom.HasValue)) return null;
+            if (!ShownPath(time, out var path, zoom)) return null;
+            if (zoom is { } z)
+            {
+                if (path.To.Size != z.z || path.ZoomRate != z.w) return null;
+                // A settled path no longer steps its remaining pan or size. Let the game
+                // finish it rather than writing that last, nearly settled state back forever.
+                // But a pan key let go drove the view to the end of the step under way
+                // (CameraTrajectory.Releasing), past where the game's own frame, moving by the
+                // time the key was held (AsyncCameraView.HeldByTime), would put it: a frame
+                // after that path's end (a long one, under load) lands where the view rests.
+                // Left to the game, the view glided back 120 to 275 px at 11 to 14 fps.
+                if (time >= path.Start + path.Duration)
+                {
+                    if (!path.ReleasedDrive || time >= path.Start + path.Duration + ReleasedRest) return null;
+                    time = path.Start + path.Duration;
+                }
+            }
+            else if (!SteadySize(path.From.Size, path.To.Size))
+                return null;
+            return SampleShown(path, time);
         }
+
+        /// ShownMotion while the shown path is a pan key's release (CameraTrajectory.ReleasedDrive),
+        /// else null: a frame with no key flagged either side lands only on that.
+        internal static (Vector4 Pan, float Size)? ShownRelease(double time, Vector4 zoom) =>
+            ShownPath(time, out var path, zoom) && path.ReleasedDrive ? ShownMotion(time, zoom) : null;
+
+        static (Vector4 Pan, float Size)? SampleShown(CameraTrajectory path, double time)
+        {
+            if (path.Flight != 0 || time < path.Start || !path.StateAt(time, out var s)) return null;
+            // Both the game and render thread can sample this frame. Advance it once,
+            // outside the lock, and retain the exact pose we just evaluated.
+            var advanced = path.Advanced(time);
+            lock (gate) shownPaths[shownNext++ & (shownPaths.Length - 1)] = (time, new(s.X, s.Y, s.Size), advanced);
+            return (new Vector4(s.X, s.Y, s.PanX, s.PanY), s.Size);
+        }
+
+        /// The camera's size at its zoom's target, as far as the view shows: ONI's zoom eases
+        /// in by Mathf.Lerp, which stops an ulp or two short of the target once the step rounds to
+        /// nothing, so after a wheel zoom the size and the target can stay unequal for good.
+        /// Compared exactly, no key pan landed after the first zoom (AsyncCameraView's copy is
+        /// the same).
+        internal static bool SteadySize(float size, float target) => Math.Abs(size - target) <= 1e-5f * Math.Abs(target);
 
         // The trajectories the last ShownAt calls read the view from, and their times (the newest
         // at shownNext - 1): a frame that lands there (AsyncCameraView.AccountForHeldPan,
@@ -264,22 +351,24 @@ namespace OniMoono.Engine.Rendering
         // 25 px from it each frame of a held pan. Several, as the presenter's render thread can
         // sample a frame after the game thread read the view for the next one: with the last one
         // alone that frame did not land, and the display glided 50 px away and back.
-        static readonly (double Time, CameraTrajectory Path)[] shownPaths = new (double, CameraTrajectory)[4];
+        static readonly (double Time, Pose Pose, CameraTrajectory Path)[] shownPaths = new (double, Pose, CameraTrajectory)[4];
         static int shownNext;
 
         internal static CameraTrajectory? ShownPathAt(double time, Pose camera)
         {
             lock (gate)
             {
-                CameraTrajectory path = default;
-                for (int k = 1; k <= shownPaths.Length && !(path.FrameTime > 0); k++)
-                    if (shownPaths[(shownNext - k) & (shownPaths.Length - 1)] is var (at, p) && at == time) path = p;
-                if (!(path.FrameTime > 0)) return null;
-                var pose = path.At(time);
-                // The frame rendered where the view was shown (not clamped, not moved since).
-                float tolerance = CameraTrajectory.Epsilon(camera.Size, 1440) * 4;
-                if (Math.Abs(pose.X - camera.X) > tolerance || Math.Abs(pose.Y - camera.Y) > tolerance || pose.Size != camera.Size) return null;
-                return path.Advanced(time);
+                for (int k = 1; k <= shownPaths.Length; k++)
+                {
+                    ref readonly var entry = ref shownPaths[(shownNext - k) & (shownPaths.Length - 1)];
+                    if (entry.Time != time || !(entry.Path.FrameTime > 0)) continue;
+                    // The frame rendered where the view was shown (not clamped, not moved since).
+                    var pose = entry.Pose;
+                    float tolerance = CameraTrajectory.Epsilon(camera.Size, 1440) * 4;
+                    if (Math.Abs(pose.X - camera.X) > tolerance || Math.Abs(pose.Y - camera.Y) > tolerance || !SteadySize(pose.Size, camera.Size)) return null;
+                    return entry.Path;
+                }
+                return null;
             }
         }
 
@@ -736,7 +825,10 @@ namespace OniMoono.Engine.Rendering
                 {
                     if (next.Bounds.Valid) SelectBackground(next);
                     generation++;
-                    grip = frameGrip = default;
+                    grip = frameGrip = notedGrip = default;
+                    timedGrip = false;
+                    grabTimes.Clear();
+                    grabLanded = grabCount;
                     releasePending = false;
                     releaseCenter = null;
                     presented = default;
@@ -791,25 +883,40 @@ namespace OniMoono.Engine.Rendering
         /// list; a new array when they change. Null outside the game's camera tweak.
         public static Func<int[]> CameraBindings;
 
-        public static void GripButton(int button, bool down, float u, float v, bool focused = true)
+        // The frame's grip and the trajectory replay must use the same event. A
+        // raw down already gripped the world before the window took the button.
+        // The sandbox sends its view with the event. Otherwise use the window's.
+        public static void GripButton(int button, bool down, float u, float v, bool focused = true, double time = 0, Grip original = default)
         {
-            var snap = PointerSnapshot();
+            var snap = down && original.Button == button ? default : PointerSnapshot();
+            bool timed = time > 0 && double.IsFinite(time);
             lock (gate)
             {
                 if (!down)
                 {
-                    if (grip.Button == button)
+                    if (grip.Button != button) return;
+                    releasePending = true;
+                    releaseCenter = null;
+                    releaseAccepted = scene.Panning;
+                    if (focused && Open && snap.Generation == generation && snap.View.Valid && NativeView != null &&
+                        float.IsFinite(u) && float.IsFinite(v))
                     {
-                        releasePending = true;
-                        releaseAccepted = scene.Panning;
-                        if (focused && Open && snap.Generation == generation && snap.View.Valid && NativeView != null)
-                            releaseCenter = new(grip.X - (u - .5f) * snap.View.Width, grip.Y - (v - .5f) * snap.View.Height);
-                        grip = default;
+                        releaseCenter = new(grip.X - (u - .5f) * snap.View.Width, grip.Y - (v - .5f) * snap.View.Height);
+                        if (timedGrip && timed) NoteGrab(new(time, -1, grip.X, grip.Y, u, v));
                     }
+                    timedGrip = false;
+                    grip = default;
                     return;
                 }
-                if (!focused || snap.Generation != generation || !snap.View.Valid) return;
-                grip = new(button, snap.View.Left + u * snap.View.Width, snap.View.Bottom + v * snap.View.Height);
+                if (!focused || grip.Button != 0 || button is not (2 or 4)) return;
+                if (original.Button == button) grip = original;
+                else
+                {
+                    if (snap.Generation != generation || !snap.View.Valid || !(u is >= 0 and <= 1 && v is >= 0 and <= 1)) return;
+                    grip = new(button, snap.View.Left + u * snap.View.Width, snap.View.Bottom + v * snap.View.Height);
+                }
+                timedGrip = timed;
+                if (timedGrip) NoteGrab(new(time, 1, grip.X, grip.Y));
             }
         }
 
@@ -928,7 +1035,7 @@ namespace OniMoono.Engine.Rendering
     internal readonly record struct CameraTrajectory(double Start, double Duration, AsyncCamera.Pose From,
         AsyncCamera.Pose To, float FrameTime, float SmoothDt, float ZoomRate, float Flight, float AnchorX, float AnchorY,
         float PanX, float PanY, float DriveX, float DriveY, float PanSpeed, float Easing, float DriveFrames,
-        AsyncCamera.Area Limits, float Aspect)
+        AsyncCamera.Area Limits, float Aspect, float WallClock = 0, AsyncCamera.Pose Velocity = default, float HasVelocity = 0)
     {
         // A minute at 60 Hz; later the pose holds.
         internal const int MaxFrames = 3600;
@@ -937,9 +1044,126 @@ namespace OniMoono.Engine.Rendering
         {
             public float X, Y, Size, Smooth, PanX, PanY;
             public bool Flight;
+            // The step's position before ConstrainToWorld (Between).
+            public float FreeX, FreeY;
         }
 
-        internal State Begin() => new() { X = From.X, Y = From.Y, Size = From.Size, Smooth = SmoothDt, PanX = PanX, PanY = PanY, Flight = Flight != 0 };
+        internal State Begin() => new() { X = From.X, Y = From.Y, Size = From.Size, Smooth = SmoothDt, PanX = PanX, PanY = PanY, Flight = Flight != 0, FreeX = From.X, FreeY = From.Y };
+
+        // camera_law_span: the steps around the one under way, A (step N) to B (N + 1), with
+        // Before (N - 1, when N > 0) and After (N + 2) for the curve's speed at both ends. Where
+        // the keys' drive ends at A or B (a key let go: Releasing), AHeld and BHeld are the step
+        // after it with the keys still held: the curve keeps the held pan's speed to the step the
+        // drive ends at, so a release leaves the part of the step the display showed as it was.
+        internal struct Span
+        {
+            public State Before, A, B, After, AHeld, BHeld;
+            public int N;
+        }
+
+        bool DriveEnds(int i) => (DriveX != 0 || DriveY != 0) && i > 0 && Drive(i) > 0 && !(Drive(i + 1) > 0);
+
+        internal Span SpanAt(int n)
+        {
+            var w = new Span { N = n };
+            var s = Begin();
+            w.Before = s;
+            for (int i = 1; i <= n; i++)
+            {
+                w.Before = s;
+                Step(ref s, Drive(i));
+            }
+            w.A = s;
+            w.AHeld = s;
+            if (DriveEnds(n)) Step(ref w.AHeld, 1);
+            Step(ref s, Drive(n + 1));
+            w.B = s;
+            w.BHeld = s;
+            Step(ref s, Drive(n + 2));
+            w.After = s;
+            if (DriveEnds(n + 1)) Step(ref w.BHeld, 1);
+            else w.BHeld = s;
+            return w;
+        }
+
+        // camera_law_tangent: the curve's speed at a step between the moves into and out of it,
+        // their harmonic mean (Fritsch-Butland), none where the motion turns or stops.
+        static float Tangent(float into, float outOf) => into * outOf > 0 ? 2 * into * outOf / (into + outOf) : 0;
+
+        // camera_law_start_tangent: a step's speed at its start, at most twice its move and none
+        // against it: the view never goes back, and its speed within the step does not dip and
+        // rise again.
+        static float StartTangent(float speed, float move)
+        {
+            if (!(speed * move > 0)) return 0;
+            float limit = 2 * Math.Abs(move);
+            return speed > limit ? limit : speed < -limit ? -limit : speed;
+        }
+
+        static float Hermite(float a, float b, float ma, float mb, float r)
+        {
+            float u = 1 - r;
+            return a + (b - a) * (r * r * (3 - 2 * r)) + ma * (r * u * u) - mb * (r * r * u);
+        }
+
+        static float HermiteSlope(float a, float b, float ma, float mb, float r)
+        {
+            float u = 1 - r;
+            return (b - a) * (6 * r * u) + ma * (u * (1 - 3 * r)) + mb * (r * (3 * r - 2));
+        }
+
+        // camera_law_tangents: the curve's speeds at the span's two steps, a step's worth each.
+        // At the start, the speed the view had there (Velocity) when known; else, and from rest,
+        // the speed that changes evenly over the first step to the next one's, so a key or a
+        // wheel turn from rest answers about as soon as on straight lines (with the first step's
+        // own speed, ONI's ease-in of a pan key slowed in the middle of the first step).
+        void Tangents(in Span w, out AsyncCamera.Pose ma, out AsyncCamera.Pose mb)
+        {
+            float dx = w.B.FreeX - w.A.X, dy = w.B.FreeY - w.A.Y, ds = w.B.Size - w.A.Size;
+            mb = new(Tangent(dx, w.BHeld.FreeX - w.B.X), Tangent(dy, w.BHeld.FreeY - w.B.Y), Tangent(ds, w.BHeld.Size - w.B.Size));
+            if (w.N > 0)
+            {
+                bool held = DriveEnds(w.N);
+                float ox = held ? w.AHeld.FreeX - w.A.X : dx, oy = held ? w.AHeld.FreeY - w.A.Y : dy, os = held ? w.AHeld.Size - w.A.Size : ds;
+                ma = new(StartTangent(Tangent(w.A.FreeX - w.Before.X, ox), dx), StartTangent(Tangent(w.A.FreeY - w.Before.Y, oy), dy),
+                    StartTangent(Tangent(w.A.Size - w.Before.Size, os), ds));
+            }
+            else if (HasVelocity != 0 && (Velocity.X != 0 || Velocity.Y != 0 || Velocity.Size != 0))
+                ma = new(StartTangent(Velocity.X * FrameTime, dx), StartTangent(Velocity.Y * FrameTime, dy), StartTangent(Velocity.Size * FrameTime, ds));
+            else
+                ma = new(StartTangent(2 * dx - mb.X, dx), StartTangent(2 * dy - mb.Y, dy), StartTangent(2 * ds - mb.Size, ds));
+        }
+
+        // camera_law_curve: the pose `r` of the way from the span's step A to the next, B, on a
+        // curve (cubic Hermite) through the steps' poses, so the speed changes smoothly from one
+        // step to the next (at 15 fps a pan key's release slowed in stairs, 36 to 13 to 4 to 1 px
+        // a refresh for four refreshes each). The curve goes to where B was before
+        // ConstrainToWorld, then is constrained: at a world edge the view goes on at the step's
+        // speed and stops there, as the game's frames do, instead of crawling the step's last
+        // stretch. `free`: the pose before ConstrainToWorld; `line`: the straight line's (the pan
+        // left between steps goes with it: Rebased).
+        internal AsyncCamera.Pose Between(in Span w, float r, out AsyncCamera.Pose free, out AsyncCamera.Pose line)
+        {
+            Tangents(w, out var ma, out var mb);
+            free = new(Hermite(w.A.X, w.B.FreeX, ma.X, mb.X, r), Hermite(w.A.Y, w.B.FreeY, ma.Y, mb.Y, r),
+                Hermite(w.A.Size, w.B.Size, ma.Size, mb.Size, r));
+            line = new(w.A.X + (w.B.FreeX - w.A.X) * r, w.A.Y + (w.B.FreeY - w.A.Y) * r, w.A.Size + (w.B.Size - w.A.Size) * r);
+            return Constrain(free);
+        }
+
+        internal AsyncCamera.Pose Between(in Span w, float r) => Between(w, r, out _, out _);
+
+        // camera_law_velocity: the view's speed `r` of the way through the span (world units a
+        // second), none along an axis ConstrainToWorld holds.
+        internal AsyncCamera.Pose VelocityAt(in Span w, float r)
+        {
+            Tangents(w, out var ma, out var mb);
+            var held = Between(w, r, out var free, out _);
+            float k = FrameTime > 0 ? 1 / FrameTime : 0;
+            return new(held.X != free.X ? 0 : HermiteSlope(w.A.X, w.B.FreeX, ma.X, mb.X, r) * k,
+                held.Y != free.Y ? 0 : HermiteSlope(w.A.Y, w.B.FreeY, ma.Y, mb.Y, r) * k,
+                HermiteSlope(w.A.Size, w.B.Size, ma.Size, mb.Size, r) * k);
+        }
 
         static float Clamp01(float t) => t < 0 ? 0 : t > 1 ? 1 : t;
 
@@ -965,11 +1189,17 @@ namespace OniMoono.Engine.Rendering
             float ax = float.IsFinite(u) ? (u - .5f) * 2 * aspect : 0;
             float ay = float.IsFinite(v) ? (v - .5f) * 2 : 0;
             var pose = Constrain(new(x - ax * From.Size, y - ay * From.Size, From.Size));
-            return this with { From = pose, AnchorX = ax, AnchorY = ay };
+            // Another point under the cursor: the speed shown zoomed about the old one.
+            return this with { From = pose, AnchorX = ax, AnchorY = ay, HasVelocity = 0 };
         }
 
-        // One NormalCamUpdate with the frame time, then ConstrainToWorld. `drive`: the keys are held.
-        internal void Step(ref State s, bool drive)
+        // The share of step `i` (from 1) the keys are held for: 1 through DriveFrames, the
+        // fraction left of a step a Rebase split (camera_law_drive), then 0.
+        internal float Drive(int i) => DriveFrames >= i ? 1 : DriveFrames > i - 1 ? DriveFrames - (i - 1) : 0;
+
+        // One NormalCamUpdate with the frame time, then ConstrainToWorld. `drive`: the share of
+        // the step the keys are held for (Drive).
+        internal void Step(ref State s, float drive)
         {
             float dt = FrameTime;
             s.Smooth = s.Smooth * 2f / 3f + dt / 3f;
@@ -995,10 +1225,10 @@ namespace OniMoono.Engine.Rendering
                 dy = AnchorY * (s.Size - size);
             }
             float x = s.X + dx, y = s.Y + dy;
-            if (drive && (DriveX != 0 || DriveY != 0))
+            if (drive > 0 && (DriveX != 0 || DriveY != 0))
             {
-                s.PanX += DriveX * key;
-                s.PanY += DriveY * key;
+                s.PanX += DriveX * key * drive;
+                s.PanY += DriveY * key * drive;
                 s.Flight = false;
             }
             float e = Clamp01(s.Smooth * Easing);
@@ -1016,13 +1246,18 @@ namespace OniMoono.Engine.Rendering
             }
             // Wall-clock pan (DriveFrames infinite, AsyncCameraView.AccountForHeldPan): a frame
             // over ten 60 Hz steps also moves the camera by the last frame's pan speed over the
-            // frame time, less the ten steps ONI added at the new size.
-            if (drive && float.IsPositiveInfinity(DriveFrames) && dt > 10 * 0.016666666f)
+            // frame time, less the ten steps ONI added at the new size. A release (WithKeys)
+            // keeps that for the steps the keys drove (WallClock): ending it at the release
+            // dropped it from every step since Start, and at 1 to 3 fps the view stepped back 600
+            // to 1100 px.
+            if (drive > 0 && WallClockSteps)
             {
-                float rest = PanSpeed * (before * dt / 0.016666666f - size * 10f);
+                float rest = drive * PanSpeed * (before * dt / 0.016666666f - size * 10f);
                 s.X += DriveX * rest;
                 s.Y += DriveY * rest;
             }
+            s.FreeX = s.X;
+            s.FreeY = s.Y;
             var p = Constrain(new(s.X, s.Y, s.Size));
             s.X = p.X;
             s.Y = p.Y;
@@ -1031,7 +1266,55 @@ namespace OniMoono.Engine.Rendering
         /// The trajectory from its last step at or before `time`, in the state the rule had
         /// reached there, changed by `change`; its length settled anew. At most MaxFrames steps,
         /// on an input event.
-        internal CameraTrajectory Rebase(double time, int height, Func<CameraTrajectory, CameraTrajectory> change)
+        internal CameraTrajectory Rebase(double time, int height, Func<CameraTrajectory, CameraTrajectory> change) =>
+            change(Rebased(time)).Settled(height);
+
+        // Key and wheel input are replayed both in the launcher and by the game. Keep
+        // their changes identical and avoid a closure per step of a held pan.
+        internal CameraTrajectory WithKeys(double time, int height, float x, float y)
+        {
+            if (x == 0 && y == 0 && Releasing(time) is { } through)
+                return (this with { DriveFrames = through, WallClock = float.IsPositiveInfinity(DriveFrames) ? 1 : WallClock }).Settled(height);
+            return (Rebased(time) with { DriveX = x, DriveY = y, DriveFrames = x == 0 && y == 0 ? 0 : float.PositiveInfinity }).Settled(height);
+        }
+
+        // camera_law_releasing: the keys let go while they drive end the drive at the end of the
+        // step under way, not at the release's moment. The display interpolates that step toward
+        // its driven pose and has shown part of it, often the picture of the next refresh too:
+        // eased from the release's moment, the view stepped back (4 to 6 px at a 15 fps cap) or
+        // eased from nothing while the motion it showed went on. The drive then lasts through
+        // that step's end (null: no drive to end, or no step to keep). Not a wall-clock pan's
+        // steps (below 6 fps): they move by the time held, and the game takes the keys' times
+        // (AsyncCameraView.HeldByTime), so it lands where the view was at the release. Kept to
+        // the step's end, the view went on up to a step's worth past it (300 to 1,200 px at 1 to
+        // 2 fps) and glided back with the next frame. The release rebases there instead.
+        // Steps that move by the held time (Step's wall-clock rest), camera_law_wall_clock_steps.
+        bool WallClockSteps => (float.IsPositiveInfinity(DriveFrames) || WallClock != 0) && FrameTime > 10 * 0.016666666f;
+
+        internal float? Releasing(double time)
+        {
+            if (!(FrameTime > 0) || !(DriveFrames > 0) || DriveX == 0 && DriveY == 0 || !(time > Start)) return null;
+            if (WallClockSteps) return null;
+            double frames = (time - Start) / FrameTime;
+            if (!(frames < MaxFrames)) return null;
+            return (float)Math.Min(Math.Floor(frames) + 1, DriveFrames);
+        }
+
+        // Another point under the cursor: the speed shown zoomed about the old one (AtGrip).
+        internal CameraTrajectory WithZoom(double time, int height, float x, float y, float size, float rate) =>
+            (Rebased(time) with
+            {
+                To = To with { Size = size },
+                Flight = 0,
+                ZoomRate = rate,
+                AnchorX = x,
+                AnchorY = y,
+                HasVelocity = x == AnchorX && y == AnchorY ? 1 : 0,
+            }).Settled(height);
+
+        CameraTrajectory Settled(int height) => this with { Duration = Settle(Epsilon(From.Size, height)) };
+
+        CameraTrajectory Rebased(double time)
         {
             // From the state at `time`, between two steps as At shows it, so the view does not
             // jump; a settled trajectory (past its length) goes on by the rule too, by less than
@@ -1040,24 +1323,77 @@ namespace OniMoono.Engine.Rendering
             double frames = Math.Max(0, time - p.Start) / p.FrameTime;
             int n = (int)Math.Min(Math.Floor(frames), CameraTrajectory.MaxFrames);
             float t = frames >= CameraTrajectory.MaxFrames ? 0 : (float)(frames - n);
-            var s = p.Begin();
-            for (int i = 1; i <= n; i++) p.Step(ref s, i <= p.DriveFrames);
-            var a = s;
-            if (t > 0) p.Step(ref s, n + 1 <= p.DriveFrames);
+            var w = p.SpanAt(n);
+            State a = w.A, s = w.B;
+            AsyncCamera.Pose from = new(a.X, a.Y, a.Size), free = from, line = from;
+            if (t > 0) from = p.Between(w, t, out free, out line);
             static float Mix(float from, float to, float t) => from + (to - from) * t;
-            var q = p with
+            return p with
             {
                 Start = time,
-                From = new(Mix(a.X, s.X, t), Mix(a.Y, s.Y, t), Mix(a.Size, s.Size, t)),
+                From = from,
+                // The curve goes on at the speed shown there (Between).
+                Velocity = p.VelocityAt(w, t),
+                HasVelocity = 1,
                 SmoothDt = Mix(a.Smooth, s.Smooth, t),
-                PanX = Mix(a.PanX, s.PanX, t),
-                PanY = Mix(a.PanY, s.PanY, t),
+                // The pan left as the straight line has it, less the curve's lead on that line:
+                // the view comes to rest where the steps do.
+                PanX = Mix(a.PanX, s.PanX, t) + (line.X - free.X),
+                PanY = Mix(a.PanY, s.PanY, t) + (line.Y - free.Y),
                 Flight = (t > 0 ? s.Flight : a.Flight) ? 1 : 0,
                 DriveFrames = (float)Math.Max(0, p.DriveFrames - n - t),
             };
-            q = change(q);
-            return q with { Duration = q.Settle(CameraTrajectory.Epsilon(q.From.Size, height)) };
         }
+
+        /// The view's speed at `time` as At shows it (world units a second); none once it settled.
+        internal AsyncCamera.Pose VelocityAt(double time)
+        {
+            double age = Math.Max(0, time - Start);
+            if (!(age < Duration)) return default;
+            if (!(FrameTime > 0))
+            {
+                float k = (float)(1 / Duration);
+                return new((To.X - From.X) * k, (To.Y - From.Y) * k, (To.Size - From.Size) * k);
+            }
+            double frames = Math.Min(age / FrameTime, MaxFrames);
+            int n = (int)frames;
+            return VelocityAt(SpanAt(n), (float)(frames - n));
+        }
+
+        /// ONI's smoothDt as the trajectory has it at `time`, between two steps as At shows it.
+        internal float SmoothAt(double time) => FrameTime > 0 ? Rebased(time).SmoothDt : SmoothDt;
+
+        /// Pan keys held for good (WithKeys).
+        internal bool HeldDrive => FrameTime > 0 && float.IsPositiveInfinity(DriveFrames) && (DriveX != 0 || DriveY != 0);
+
+        /// The same trajectory from its state at `time` (as At shows it) on with `frameTime`'s
+        /// steps, at the speed it had there. A long step eases the pan out in one (smoothDt
+        /// times the easing reaches 1), so the pan left was none; a short one keeps some, which
+        /// the rule built up from nothing again: the view slowed from 36 to 20-30 px a refresh
+        /// for 0.1-0.3 s and stayed 0.8-0.9 units behind (a 28-33 px glide at the handover). The
+        /// pan left and smoothDt are those of ONI's steady pan at the new step, moving as fast as
+        /// the step under way did. Not while the size changes (the pan's share of the motion is
+        /// unknown there) or over ten 60 Hz steps (Step's wall-clock rest).
+        internal CameraTrajectory Retimed(double time, int height, float frameTime)
+        {
+            var next = Rebased(time) with { FrameTime = frameTime };
+            float e = Clamp01(frameTime * Easing);
+            if (From.Size == To.Size && frameTime <= 10 * 0.016666666f && e > 0 && time >= Start)
+            {
+                int n = (int)Math.Min(Math.Floor((time - Start) / FrameTime), MaxFrames);
+                var s = Begin();
+                for (int i = 1; i <= n; i++) Step(ref s, Drive(i));
+                var a = s;
+                Step(ref s, Drive(n + 1));
+                float vx = (s.X - a.X) / FrameTime, vy = (s.Y - a.Y) / FrameTime;
+                float key = PanSpeed * next.From.Size * Math.Min(frameTime / 0.016666666f, 10f);
+                next = next with { SmoothDt = frameTime, PanX = vx * frameTime / e - DriveX * key, PanY = vy * frameTime / e - DriveY * key };
+            }
+            return next.Settled(height);
+        }
+
+        /// A pan key's release whose drive goes on to the end of the step under way (Releasing).
+        internal bool ReleasedDrive => FrameTime > 0 && DriveFrames > 0 && !float.IsPositiveInfinity(DriveFrames) && (DriveX != 0 || DriveY != 0);
 
         /// The same trajectory from its last step at or before `time`: the same poses, without
         /// stepping again from a start long past (a key held for seconds keeps handing it on;
@@ -1067,11 +1403,14 @@ namespace OniMoono.Engine.Rendering
             if (!(FrameTime > 0) || !(time > Start)) return this;
             int n = (int)Math.Min(Math.Floor((Math.Min(time - Start, Duration)) / FrameTime), MaxFrames);
             if (n <= 0) return this;
-            var s = Begin();
-            for (int i = 1; i <= n; i++) Step(ref s, i <= DriveFrames);
+            var w = SpanAt(n);
+            var s = w.A;
             return this with
             {
                 Start = Start + n * (double)FrameTime,
+                // The curve's speed at that step, so it goes on the same (Between).
+                Velocity = VelocityAt(w, 0),
+                HasVelocity = 1,
                 Duration = Math.Max(0, Duration - n * (double)FrameTime),
                 From = new(s.X, s.Y, s.Size),
                 SmoothDt = s.Smooth,
@@ -1094,16 +1433,21 @@ namespace OniMoono.Engine.Rendering
             double frames = Math.Min(age / FrameTime, MaxFrames);
             int n = (int)frames;
             float t = (float)(frames - n);
-            var s = Begin();
-            for (int i = 1; i <= n; i++) Step(ref s, i <= DriveFrames);
-            state = s;
-            if (t <= 0) return true;
-            Step(ref s, n + 1 <= DriveFrames);
-            state.X += (s.X - state.X) * t;
-            state.Y += (s.Y - state.Y) * t;
-            state.Size += (s.Size - state.Size) * t;
-            state.PanX += (s.PanX - state.PanX) * t;
-            state.PanY += (s.PanY - state.PanY) * t;
+            if (t <= 0)
+            {
+                var s = Begin();
+                for (int i = 1; i <= n; i++) Step(ref s, Drive(i));
+                state = s;
+                return true;
+            }
+            var w = SpanAt(n);
+            state = w.A;
+            var pose = Between(w, t, out var free, out var line);
+            var b = w.B;
+            (state.X, state.Y, state.Size) = (pose.X, pose.Y, pose.Size);
+            // As Rebased: the view comes to rest where the steps do.
+            state.PanX += (b.PanX - state.PanX) * t + (line.X - free.X);
+            state.PanY += (b.PanY - state.PanY) * t + (line.Y - free.Y);
             return true;
         }
 
@@ -1124,12 +1468,13 @@ namespace OniMoono.Engine.Rendering
             double frames = Math.Min(age / FrameTime, MaxFrames);
             int n = (int)frames;
             float t = (float)(frames - n);
-            var s = Begin();
-            for (int i = 1; i <= n; i++) Step(ref s, i <= DriveFrames);
-            var a = new AsyncCamera.Pose(s.X, s.Y, s.Size);
-            if (t <= 0) return a;
-            Step(ref s, n + 1 <= DriveFrames);
-            return new(a.X + (s.X - a.X) * t, a.Y + (s.Y - a.Y) * t, a.Size + (s.Size - a.Size) * t);
+            if (t <= 0)
+            {
+                var s = Begin();
+                for (int i = 1; i <= n; i++) Step(ref s, Drive(i));
+                return new(s.X, s.Y, s.Size);
+            }
+            return Between(SpanAt(n), t);
         }
 
         // Seconds after Start until the rule moves the view less than `epsilon` (world units) a
@@ -1142,12 +1487,12 @@ namespace OniMoono.Engine.Rendering
             var s = Begin();
             for (int i = 1; i <= MaxFrames; i++)
             {
-                bool drive = i <= DriveFrames;
+                float drive = Drive(i);
                 var was = s;
                 Step(ref s, drive);
                 // A flight or pan held at the world's edge goes on in the game's state but not on screen.
                 bool still = Math.Abs(s.X - was.X) < epsilon && Math.Abs(s.Y - was.Y) < epsilon && Math.Abs(s.Size - was.Size) < epsilon;
-                if (still && !(drive && keys)) return (i - 1) * (double)FrameTime;
+                if (still && !(drive > 0 && keys)) return (i - 1) * (double)FrameTime;
             }
             return MaxFrames * (double)FrameTime;
         }
@@ -1161,6 +1506,8 @@ namespace OniMoono.Engine.Rendering
         // NormalCamUpdate accepts at most ten 60 Hz input steps in a single update. Unfocused, a
         // held key is predicted no further than that past the game's frame.
         const float MaximumDriveTime = 10f / 60;
+        // A held pan's time step that a much shorter frame replaces (Sample).
+        const float LongStep = .1f;
         int generation = -1, frame = -1;
         double lastSample;
         AsyncCamera.Scene last;
@@ -1184,6 +1531,14 @@ namespace OniMoono.Engine.Rendering
                 bool released = !newWorld && (scene.ReleaseSequence != last.ReleaseSequence || last.Panning && !scene.Panning);
                 var limits = scene.PanLimits;
                 var law = scene.Law;
+                // The trace's T line: the game set a camera target this frame (SetTargetPos: a
+                // message focusing the camera, the Home key). A pan key held through that update
+                // cancels the flight at once (isTargetPosSet off), so the frame's flight flag can
+                // miss it, while the target's zoom goes on.
+                if (AsyncCamera.TracePaths && !newWorld && AsyncCamera.IsGameMotion(this) &&
+                    (scene.LawTarget.x != last.LawTarget.x || scene.LawTarget.y != last.LawTarget.y))
+                    EngineLog.Engine(FormattableString.Invariant(
+                        $"camera trace: T {stamp:0.000000} {scene.LawTarget.x:0.00000} {scene.LawTarget.y:0.00000} {scene.LawTarget.z:0.00000}"));
                 // In the sandbox the launcher steers a pan button's down and up by the camera's
                 // rule from their times (CameraSteer.Button), and the game lands the frames
                 // after them where it showed the view (AsyncCameraView.LandGrab): those frames keep
@@ -1218,15 +1573,63 @@ namespace OniMoono.Engine.Rendering
                     float driveFrames = driveX == 0 && driveY == 0 ? 0 :
                         scene.WallClockPan ? float.PositiveInfinity : MathF.Ceiling(MaximumDriveTime / frameTime);
                     var target = scene.LawTarget;
+                    var previousPath = Path;
                     Path = new(stamp, 0, camera, new(target.x, target.y, target.z), frameTime, law.y, target.w, scene.WheelZoom ? 0 : 1,
                         law.z, law.w, pan.x, pan.y, driveX, driveY, pan.w, pan.z, driveFrames, limits, scene.Aspect);
-                    Path = Path with { Duration = Path.Settle(CameraTrajectory.Epsilon(camera.Size, scene.PixelHeight)) };
-                    // A frame landed where the launcher's display (or, outside the sandbox, the
-                    // display steered from raw input) showed the view: the display goes on with
-                    // the trajectory it was showing.
-                    if (steered && AsyncCamera.ShownPathAt(stamp, camera) is { } shown &&
-                        shown.DriveX == driveX && shown.DriveY == driveY)
-                        Path = shown;
+                    // The curve between steps starts at the speed the last path had there
+                    // (CameraTrajectory.Between); from the frame's first step's own speed, each
+                    // handover changed it. Not when the zoom's point under the cursor moved: that
+                    // speed zoomed about the old one.
+                    if (!newWorld && (AsyncCamera.SteadySize(camera.Size, target.z) || previousPath.AnchorX == law.z && previousPath.AnchorY == law.w))
+                        Path = Path with { Velocity = previousPath.VelocityAt(stamp), HasVelocity = 1 };
+                    // Keep the trajectory the player was following, unless the frame changed
+                    // its direction, target, wheel anchor, speed or world limits.
+                    // A pan let go goes on with its drive to its step's end (CameraTrajectory.Releasing),
+                    // which the game, with the keys up, has no more.
+                    if ((steered || scene.WallClockPan) && !newWorld && AsyncCamera.ShownPathAt(stamp, camera) is { } shown &&
+                        (shown.DriveX == driveX && shown.DriveY == driveY || steered && driveX == 0 && driveY == 0 && !float.IsPositiveInfinity(shown.DriveFrames)) &&
+                        shown.To.Size == target.z &&
+                        shown.ZoomRate == target.w && shown.PanSpeed == pan.w && shown.Easing == pan.z &&
+                        shown.Limits == limits && shown.Aspect == scene.Aspect && scene.WheelZoom &&
+                        float.IsPositiveInfinity(shown.DriveFrames) == float.IsPositiveInfinity(driveFrames) &&
+                        SameZoom(shown, camera.Size, law, scene.PixelHeight))
+                    {
+                        // A held pan keeps the time step of the frame it started on, which can be
+                        // a stall's (150 to 300 ms under load). Above a sixth of a second its
+                        // release stopped the view dead at the key's up while ONI's next frames
+                        // drained the pan on: a 110 to 170 px lurch forward 0.1 to 0.4 s later;
+                        // just under, the release drove a whole long step past the up. A frame
+                        // two thirds as long or less goes on from the shown pose by its own step.
+                        // Not a short step's path: the catch-up frames after a stall (a few ms)
+                        // would ease the pan anew and leave the path the display was showing.
+                        Path = shown.HeldDrive && shown.FrameTime > LongStep && shown.FrameTime > 1.5f * frameTime && stamp >= shown.Start
+                            ? shown.Retimed(stamp, scene.PixelHeight, frameTime) : shown;
+                    }
+                    else
+                    {
+                        if (!newWorld && steered && (scene.Panning || last.Panning) && Gripping(previousPath, frameTime, usual, law.y))
+                            Path = Path with { FrameTime = previousPath.FrameTime, SmoothDt = previousPath.SmoothAt(stamp) };
+                        Path = Path with { Duration = Path.Settle(CameraTrajectory.Epsilon(camera.Size, scene.PixelHeight)) };
+                        if (!newWorld && (Resting(previousPath, Path, frameTime, usual, law.y) || ComesToRest(previousPath, Path, stamp, scene.PixelHeight)))
+                        {
+                            if (stamp < previousPath.Start + previousPath.Duration) Path = previousPath;
+                            else
+                            {
+                                // On the same steps, from the last one at or before the frame: the
+                                // pose is the frame's, and the pan keys' changes since the last path's
+                                // start are in it. From that start the game replayed them on the frame's
+                                // pose (AsyncCamera.SteerByKeys: the key held there, then its release's
+                                // step), and the next frame with no key landed a step past the rest the
+                                // view showed: 166 to 365 px glides under load.
+                                double steps = Math.Floor((stamp - previousPath.Start) / previousPath.FrameTime);
+                                double start = steps > 0 ? previousPath.Start + steps * (double)previousPath.FrameTime : previousPath.Start;
+                                Path = Path with { Start = start, FrameTime = previousPath.FrameTime, SmoothDt = previousPath.SmoothAt(start) };
+                            }
+                        }
+                    }
+                    if (AsyncCamera.TracePaths)
+                        EngineLog.Engine(FormattableString.Invariant(
+                            $"camera trace: M {(AsyncCamera.IsGameMotion(this) ? 'g' : 'p')} {number} {stamp:0.000000} {law.x:0.0000} {frameTime:0.0000} {Path.FrameTime:0.0000} {Path.Start:0.000000} {Path.From.X:0.00000} {Path.From.Y:0.00000} {Path.DriveX:0} {Path.DriveY:0}"));
                 }
                 else
                 {
@@ -1243,6 +1646,86 @@ namespace OniMoono.Engine.Rendering
             Moving = now < Path.Start + Path.Duration;
             return Path.At(now);
         }
+
+        // A frame at rest where the last one rested (at its own pose: a pan button holds the view
+        // still) keeps the last one's start, frame time and smoothDt: a pan key pressed or a pan
+        // button let go then starts the motion from the same step. The launcher steers such an
+        // event on the frame it has when the event comes, and the game, a frame later, on the
+        // newest frame it rendered, which can still be on its way to the launcher; with each rest
+        // frame's own time step the two pans went apart from the event on, and the frame after
+        // glided 5 to 27 px. Not over a change of the frame rate by half or more that the frame's
+        // own time step, the last frames' usual one and ONI's smoothed one all see: under load,
+        // with frames of 40 to 300 ms, one of them often went over (or under) twice the step, and
+        // each time the rest frame took a step of its own.
+        // Nor once the frame rate has settled away from the kept step: a rest kept a stall's step
+        // for as long as one of the three times stayed within twice it (0.081 to 0.091 s for 500
+        // frames and more at 15 fps), and the next pan, started on it, eased its release out over
+        // that step (36 to 6 px in a refresh).
+        static bool Resting(CameraTrajectory previous, CameraTrajectory next, float frameTime, float usual, float smoothDt) =>
+            previous.FrameTime > 0 && previous.Duration == 0 && next.Duration == 0 &&
+            (Near(previous.FrameTime, frameTime) || Near(previous.FrameTime, usual) || Near(previous.FrameTime, smoothDt)) &&
+            !SettledElsewhere(previous.FrameTime, frameTime, usual, smoothDt) &&
+            previous.DriveX == next.DriveX && previous.DriveY == next.DriveY && Alike(previous, next);
+
+        // The frame's time step, the last frames' usual one and ONI's smoothed one agree within
+        // a tenth, and `step` is a quarter or more away from them.
+        static bool SettledElsewhere(float step, float frameTime, float usual, float smoothDt)
+        {
+            float low = Math.Min(frameTime, Math.Min(usual, smoothDt)), high = Math.Max(frameTime, Math.Max(usual, smoothDt));
+            return low > 0 && high < 1.1f * low && (step > 1.25f * high || 1.25f * step < low);
+        }
+
+        // A frame that a pan button holds still (in the sandbox, the launcher steers the button),
+        // and the first after its up, keep the time step of the frame before, and ONI's smoothDt
+        // as that frame's path has it then: the launcher steers the button's up on the frame it
+        // has, often an older one, and the game on its newest, and the pan keys held through the
+        // drag go on from the up by that step. With each frame's own step (a stall's 0.16 to
+        // 0.22 s against 0.05 to 0.09 s under load) the two pans went apart from the up on, and
+        // the frame after glided 10 to 33 px. The frame's pose often still settles a zoom by a
+        // fraction of a pixel, and the drag moves its target, so Resting misses these. Not over
+        // a change of the frame rate by half or more that all three times see, as Resting.
+        static bool Gripping(CameraTrajectory previous, float frameTime, float usual, float smoothDt) =>
+            previous.FrameTime > 0 &&
+            (Near(previous.FrameTime, frameTime) || Near(previous.FrameTime, usual) || Near(previous.FrameTime, smoothDt));
+
+        static bool Near(float step, float rate) => step < 2 * rate && 2 * step > rate;
+
+        // The shown path zooms about the frame's cursor anchor, or as near as makes no difference:
+        // the zoom left moves the view by the anchor times the size still to go, so another
+        // anchor ends up the anchors' difference times that size away. A right drag moves the
+        // cursor while a camera flight's zoom still settles (size 8.0001 to 8.005 for a target
+        // of 8, for seconds), and the first frame after the up missed the path the launcher
+        // steered the up on: with a step of its own the view glided 27 to 68 px.
+        static bool SameZoom(CameraTrajectory shown, float size, Vector4 law, int height)
+        {
+            if (AsyncCamera.SteadySize(shown.From.Size, shown.To.Size)) return true;
+            float left = Math.Abs(size - shown.To.Size), tolerance = CameraTrajectory.Epsilon(size, height) * 64;
+            return Math.Abs(shown.AnchorX - law.z) * left <= tolerance && Math.Abs(shown.AnchorY - law.w) * left <= tolerance;
+        }
+
+        // The same for the first frame at rest where the last one's path comes to rest, its drive
+        // over (a pan key's release; ONI drained the pan in a long frame while the view still
+        // eased it out): it keeps that path while it moves, then its step. The launcher often
+        // still had the release's frame when the next key went down: steered with the release's
+        // step (0.05 to 0.09 s) there and the rest frame's in the game (0.16 to 0.29 s under load,
+        // often over twice as long), the view glided 20 to 80 px when the rest frame came. At
+        // any frame rate: the frame shows the rest that path eases to, within a quarter pixel.
+        static bool ComesToRest(CameraTrajectory previous, CameraTrajectory next, double time, int height)
+        {
+            if (!(previous.FrameTime > 0) || previous.Duration == 0 || next.Duration != 0 || next.DriveX != 0 || next.DriveY != 0 ||
+                float.IsPositiveInfinity(previous.DriveFrames) || !(time >= previous.Start + previous.DriveFrames * (double)previous.FrameTime) ||
+                !Alike(previous, next))
+                return false;
+            var rest = previous.At(previous.Start + previous.Duration);
+            float tolerance = CameraTrajectory.Epsilon(next.From.Size, height) * 64;
+            return Math.Abs(rest.X - next.From.X) <= tolerance && Math.Abs(rest.Y - next.From.Y) <= tolerance &&
+                AsyncCamera.SteadySize(rest.Size, next.From.Size);
+        }
+
+        static bool Alike(CameraTrajectory previous, CameraTrajectory next) =>
+            previous.To == next.To && previous.Flight == next.Flight && previous.ZoomRate == next.ZoomRate &&
+            previous.PanSpeed == next.PanSpeed && previous.Easing == next.Easing && previous.Limits == next.Limits &&
+            previous.Aspect == next.Aspect;
 
         static float Median(float[] values, int count)
         {

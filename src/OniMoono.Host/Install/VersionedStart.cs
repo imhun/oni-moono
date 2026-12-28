@@ -16,6 +16,25 @@ namespace OniMoono.Host.Install
         /// Kept open while this version plays, so pruning leaves it alone.
         static FileStream? held;
 
+        /// Set by a start that plays an installed version: Started's work, done once.
+        static Action<Action<string>>? dropPrevious;
+
+        /// The version playing has started: the launcher or the game's main menu shows. The
+        /// previous version, kept until then, is deleted (VersionedInstall.DropPrevious) off the
+        /// calling thread.
+        public static void Started(Action<string> log)
+        {
+            if (dropPrevious == null || System.Threading.Interlocked.Exchange(ref dropPrevious, null) is not { } drop) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { drop(log); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"install: the previous version was not removed: {e.Message}"); }
+            });
+        }
+
+        static void DropWhenStarted(VersionedInstall install, string current, long build) =>
+            dropPrevious = log => new VersionedInstall(install.Root, install.Platform, log).DropPrevious(current, build, NoDlc);
+
         /// The Workshop item this install updates from (state/source) once Run chose to play an
         /// installed version the item still updates; null otherwise (no versioned start, or an
         /// item with no version for this game). The update check skips such installs.
@@ -48,11 +67,11 @@ namespace OniMoono.Host.Install
         /// `--use-version VERSION|latest`, pinning a version by hand (rollback) or clearing it.
         public static int? Run(string root, string gameDir, string? useVersion, List<string> log, string? runHome = null) =>
             Run(new VersionedInstall(root, VersionedInstall.ThisPlatform, log.Add), gameDir, useVersion, log, AppContext.BaseDirectory, Tell,
-                () => SteamItem.Find(new Launch.SteamLibrary(), gameDir), GameWrites(runHome));
+                () => SteamItem.Find(new Launch.SteamLibrary(), gameDir), GameWrites(runHome), () => DataFolderGate.Custom(runHome));
 
         /// The folders the game writes, and Moono's sandbox shares for writing: the game's settings
-        /// folder (its mods folder, where the original game keeps its copy of the Workshop item, is
-        /// in it); on Windows also LocalLow's folder and the sandbox policy's read-write folders, on
+        /// folder and the launcher's Game data folder (their mods folders, where the original game
+        /// keeps its copy of the Workshop item, are in them); on Windows also LocalLow's folder and the sandbox policy's read-write folders, on
         /// Linux the sandbox's cache and temporary folders and the policy's read-write ones. A
         /// mod could put a Moono there for a later start to install, outside the sandbox.
         static IReadOnlyList<string> GameWrites(string? runHome)
@@ -64,6 +83,8 @@ namespace OniMoono.Host.Install
                 Launch.PlayerLanguage.SettingsFolder(runHome, windows, Environment.GetEnvironmentVariable, home,
                     Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), OperatingSystem.IsMacOS()),
             };
+            // The launcher's Game data folder, when it isn't the default (Launch.DataFolder).
+            if (DataFolderGate.Custom(runHome) is { } data) folders.Add(data);
             if (windows)
             {
                 folders.Add(Path.Combine(runHome != null ? Path.Combine(runHome, "AppData", "LocalLow") : WindowsFolders.LocalAppDataLow(), "Klei", "Oxygen Not Included"));
@@ -96,9 +117,10 @@ namespace OniMoono.Host.Install
 
         /// `tell`: a message to the player (a dialog; error or not). `playerDir`: the running player's folder.
         /// `steamItems`: Steam's copies of the Workshop item (SteamItem.Find); none when null.
-        /// `gameWrites`: the folders the game writes (GameWrites), never a source.
+        /// `gameWrites`: the folders the game writes (GameWrites), never a source. `dataFolder`: the
+        /// launcher's game data folder when it isn't the default (DataFolderGate.Custom); none when null.
         public static int? Run(VersionedInstall install, string gameDir, string? useVersion, List<string> log, string playerDir, Action<string, bool> tell,
-            Func<IReadOnlyList<SteamItem.Copy>>? steamItems = null, IReadOnlyList<string>? gameWrites = null)
+            Func<IReadOnlyList<SteamItem.Copy>>? steamItems = null, IReadOnlyList<string>? gameWrites = null, Func<string?>? dataFolder = null)
         {
             UpdatesFrom = null;
             GitHub = null;
@@ -125,7 +147,8 @@ namespace OniMoono.Host.Install
                 install.WriteState("pin", useVersion == "latest" ? null : useVersion);
                 log.Add(useVersion == "latest" ? "install: --use-version latest: no version pinned" : $"install: --use-version: {useVersion} pinned");
             }
-            if (install.ReadState("origin") == GitHubOrigin) return RunGitHub(install, build.Value, running, bootstrap, log, tell);
+            var custom = dataFolder?.Invoke();
+            if (install.ReadState("origin") == GitHubOrigin) return RunGitHub(install, build.Value, running, bootstrap, log, tell, custom);
 
             // The folders to update from: the one this start was given (a first start from the
             // item) or the recorded one, and Steam's copies of the item. The recorded one can
@@ -224,6 +247,8 @@ namespace OniMoono.Host.Install
                 }
                 return Fail(log, tell, refused != null ? $"{refusal}" : $"no version for game build {build}");
             }
+            chosen = Gate(install, chosen, build.Value, running, custom, log, tell, out var gated);
+            if (chosen == null) return gated;
             // The item no longer has a version for this game (it carries the current game's build alone):
             // the installed version plays on, and the player is told once per game build
             // (state/no-updates) where its updates are. A game update to the item's build clears it.
@@ -261,6 +286,7 @@ namespace OniMoono.Host.Install
             held?.Dispose();
             held = VersionedInstall.Hold(chosen.Dir);
             install.Prune(chosen.Name, build.Value, NoDlc);
+            DropWhenStarted(install, chosen.Name, build.Value);
             UpdatesFrom = needsBuild == null ? install.ReadState("source") : null;
             log.Add($"install: game build {build}: playing version {chosen.Name} (installed: {string.Join(", ", install.InstalledVersions().Select(v => v.Name))})");
             return null;
@@ -270,7 +296,7 @@ namespace OniMoono.Host.Install
         /// it plays the installed version for the build (Choose), and a pin that no longer suits
         /// the game (after a game update: a version for another game build is the one the game's
         /// rule picks) is cleared, with one message.
-        static int? RunGitHub(VersionedInstall install, uint build, string running, bool bootstrap, List<string> log, Action<string, bool> tell)
+        static int? RunGitHub(VersionedInstall install, uint build, string running, bool bootstrap, List<string> log, Action<string, bool> tell, string? custom)
         {
             if (install.ReadState("pin") is { Length: > 0 } pin && install.InstalledVersions().FirstOrDefault(v => v.Name == pin) is { } pinned
                 && install.Latest(build, NoDlc) is { } latest && (pinned.Info.MinimumSupportedBuild > build || pinned.Info.MinimumSupportedBuild < latest.Info.MinimumSupportedBuild))
@@ -285,6 +311,8 @@ namespace OniMoono.Host.Install
                 log.Add($"install: no installed version is for game build {build}; playing {running}");
                 return bootstrap ? Fail(log, tell, $"no version for game build {build}") : null;
             }
+            chosen = Gate(install, chosen, build, running, custom, log, tell, out var gated);
+            if (chosen == null) return gated;
             if (VersionedInstall.MissingFiles(chosen.Dir) is { Count: > 0 } missing)
             {
                 log.Add($"install: version {chosen.Name} at {chosen.Dir} is missing {missing.Count} files of its manifest: {string.Join(", ", missing)}");
@@ -302,10 +330,47 @@ namespace OniMoono.Host.Install
             held?.Dispose();
             held = VersionedInstall.Hold(chosen.Dir);
             install.Prune(chosen.Name, build, NoDlc);
+            DropWhenStarted(install, chosen.Name, build);
             GitHub = new GitHubInstall(install, build, chosen.Name);
             GitHubVersion = chosen.Name;
             log.Add($"install: GitHub install, game build {build}: playing version {chosen.Name} (installed: {string.Join(", ", install.InstalledVersions().Select(v => v.Name))})");
             return null;
+        }
+
+        /// The state file naming the version a custom game data folder last kept from playing, so
+        /// the player is told once.
+        const string DataFolderState = "data-folder";
+
+        /// While the launcher's game data folder isn't the default (`custom`), a version older than
+        /// the setting doesn't play (DataFolderGate): it would use the default folder. The newest
+        /// installed one newer than it plays instead, a pin kept (Default brings
+        /// the pinned version back), and the player is told once per version. With none for the
+        /// game's build, nothing starts: null, and `exit` is the exit code.
+        static VersionedInstall.Installed? Gate(VersionedInstall install, VersionedInstall.Installed chosen, uint build, string running, string? custom,
+            List<string> log, Action<string, bool> tell, out int? exit)
+        {
+            exit = null;
+            if (custom == null || DataFolderGate.Supports(chosen.Name, running))
+            {
+                if (install.ReadState(DataFolderState) != null) install.WriteState(DataFolderState, null);
+                return chosen;
+            }
+            bool pinned = install.ReadState("pin") == chosen.Name;
+            var instead = DataFolderGate.Newest(install, build, NoDlc, running);
+            if (instead == null)
+            {
+                log.Add($"install: version {chosen.Name}{(pinned ? " (pinned)" : "")} predates the game data folder setting and would not use {custom}; no installed version for game build {build} has it, so the game doesn't start");
+                tell(Launch.StartText.Text(Launch.StartText.DataFolderNoVersion, chosen.Name, custom), true);
+                exit = 2;
+                return null;
+            }
+            log.Add($"install: version {chosen.Name}{(pinned ? " (pinned)" : "")} predates the game data folder setting and would not use {custom}; playing {instead.Name}");
+            if (install.ReadState(DataFolderState) != chosen.Name)
+            {
+                install.WriteState(DataFolderState, chosen.Name);
+                tell(Launch.StartText.Text(Launch.StartText.DataFolderOldVersion, chosen.Name, custom, instead.Name), false);
+            }
+            return instead;
         }
 
         static bool SamePath(string a, string b) =>

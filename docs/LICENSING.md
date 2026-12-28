@@ -9,7 +9,7 @@ versions shipped with the game.
 
 | Unity component | Replacement |
 |---|---|
-| `UnityPlayer.so` (the native engine) | `OniMoono.Host`, `OniMoono.Desktop` (BRUTAL GLFW/OpenGL) |
+| `UnityPlayer.so` (the native engine) | `OniMoono.Host`, `OniMoono.Desktop` (GLFW, Vulkan and OpenGL through our own bindings) |
 | `UnityEngine.dll`, the 77 `UnityEngine.*Module.dll` | `OniMoono.UnityEngine` and generated forwarding facades |
 | `Unity.InternalAPIEngineBridge.004.dll` | `src/Unity.InternalAPIEngineBridge.004` |
 | `UnityEngine.UI.dll`, `Unity.TextMeshPro.dll`, `Unity.Timeline.dll` | `src/UnityEngine.UI`, `src/Unity.TextMeshPro`, `src/Unity.Timeline` (clean-room, PLAN M9; below) |
@@ -109,23 +109,27 @@ Steamworks (`libsteam_api.so`, Steamworks.NET under MIT); `cimgui.so` (Dear ImGu
   unchanged, © Microsoft Corporation, MIT (`LICENSE` beside it). The Windows build compiles
   `src/OniMoono.NativeHost/dxbc_check.cpp` against it to check the DXBC reader's constants; it is
   never linked, so nothing of it ships and it is not in `NOTICE.txt`.
-- Native libraries from BRUTAL's packages (GLFW, glad, stb, FreeType with libpng and zlib, Vulkan
-  Memory Allocator, and shaderc with glslang, SPIRV-Tools and SPIRV-Headers, which the Vulkan
-  device uses to compile mods' GLCore shaders that carry no Vulkan programs U60 reads), under
-  their own licenses as shipped in those packages (shaderc's: Apache-2.0, BSD-3-Clause and
-  others, listed in the package's `LICENSES/BRUTAL-SHADERC-THIRD-PARTY-NOTICES.txt`). The
-  libraries are in `Ahwoo.BRUTAL.Glfw.Native`, `Ahwoo.BRUTAL.OpenGl.Native` (glad),
-  `Ahwoo.BRUTAL.Stb.Native`, `Ahwoo.BRUTAL.FreeType` (FreeType and libpng), `Ahwoo.BRUTAL.ZLib`,
-  `Ahwoo.BRUTAL.Vulkan.Native` (VulkanEx), `Ahwoo.BRUTAL.Vulkan.Vma.Native` and
-  `Ahwoo.BRUTAL.ShaderC.Native`.
-- On Windows, vma.dll and shaderc_shared.dll are built from source instead
-  (`scripts/build-native-libs.sh`, `src/OniMoono.NativeLibs`), with the static C runtime, so that
-  they run whatever MSVCP140.dll a machine has (#126): the Vulkan Memory Allocator (MIT) with the
-  Vulkan-Headers (Apache-2.0 OR MIT, used under MIT), and shaderc (Apache-2.0) with glslang
-  (BSD-3-Clause and others), SPIRV-Tools (Apache-2.0) and SPIRV-Headers (MIT), at the commits
-  BRUTAL's packages name, each archive checked against its SHA-256
-  (`src/OniMoono.NativeLibs/sources.sh`). Their notices are in `NOTICE.txt`. The packages'
-  SPIRV-Tools-shared.dll is left out: shaderc_shared.dll has SPIRV-Tools linked in.
+- `src/OniMoono.Desktop/Gl/GlNative.cs`: the names and signatures of 142 OpenGL functions, written
+  out from the Khronos registry's `xml/gl.xml` (KhronosGroup/OpenGL-Registry at commit
+  6af574a14089ccfee87efe230ebcdd8742859813, © The Khronos Group Inc., Apache-2.0). The file itself
+  is not in the repository.
+- `src/OniMoono.UnityEngine/Core/StbImage.cs`, `src/OniMoono.Desktop/Vulkan/Shaderc.cs` and
+  `Vma.cs`: the functions, structs and values we use of stb_image and stb_image_write (MIT or
+  public domain), shaderc (Apache-2.0) and the Vulkan Memory Allocator (MIT), written out from
+  their headers. The headers themselves are not in the repository.
+- `src/OniMoono.Desktop/Glfw/Glfw.cs`: the functions, structs and values we use of GLFW 3.5.1
+  (zlib license), written out from its headers, which are not in the repository.
+- Every native library of the player's is built from source
+  (`scripts/build-native-libs-unix.sh`, `scripts/build-native-libs.sh`,
+  `src/OniMoono.NativeLibs`), each archive checked against its SHA-256 in `sources.sh`: GLFW
+  (zlib), stb (MIT or public domain, used under MIT), FreeType (the FreeType License) with libpng
+  and zlib (their own licenses), the Vulkan Memory Allocator (MIT) with the Vulkan-Headers
+  (Apache-2.0 OR MIT, used under MIT), shaderc (Apache-2.0) with glslang (BSD-3-Clause and others),
+  SPIRV-Tools (Apache-2.0) and SPIRV-Headers (MIT), and SDL 3 (zlib) and SDL3_ttf (zlib) with
+  FreeType and HarfBuzz (MIT). Their notices are in
+  `NOTICE.txt`. SPIRV-Tools-shared is SPIRV-Tools' C API on its own, from the same sources
+  (shaderc_shared doesn't export it). The Windows ones have the static C runtime, so that they run
+  whatever MSVCP140.dll a machine has (#126).
 - The launcher's screen-reader support (`accesskit.dll`, `libaccesskit.so`,
   `libaccesskit.dylib`): AccessKit's C bindings (github.com/AccessKit/accesskit-c 0.24.0, commit
   ce2ce6f, MIT OR Apache-2.0, used under MIT), built from source with the Rust crates its
@@ -194,15 +198,6 @@ Rules for new engine code:
 - Private structure and names are the project's own.
 - When behavior has to match Unity, the source is the documentation or a measurement, and the
   code says which.
-
-## BRUTAL's terms
-
-The BRUTAL License asks every distributed copy for BRUTAL's copyright notice in the credits or
-equivalent (§2.1: the README), its logo before gameplay (§2.2: drawn on the game's main menu by
-`BrutalCredit`, unaltered, as large as the menu's news tiles), and `NOTICE.txt` alongside (§2.3:
-copied next to the player by the build, so every setup and release carries it). The logo and
-notice are Ahwoo's, from ahwootech/brutal-branding. `NOTICE.txt` also carries Mesa's MIT notice
-and GLU's SGI Free Software License B notice after BRUTAL's (above).
 
 ## This project's license
 All Rights Reserved.

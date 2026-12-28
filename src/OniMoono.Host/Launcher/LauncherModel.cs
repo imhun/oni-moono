@@ -9,16 +9,17 @@ using OniMoono.Host.Sandbox;
 namespace OniMoono.Host.Launcher
 {
     /// What the launcher reads from Program.Main. `LogFolder`: where Player.log goes (crash
-    /// reports and dumps are written beside it).
+    /// reports and dumps are written beside it). `GameSettings`: the game's data folder in use
+    /// (Launch.DataFolder), `DefaultGameSettings` the game's default one.
     internal sealed record LauncherContext(string[] Args, Options Options, string GameDir, string DataDir, string PersistentDataPath, string SettingsPath,
-        string SandboxFolder, string GameSettings, string LogFolder, Action<string> Log);
+        string SandboxFolder, string GameSettings, string LogFolder, Action<string> Log, string? DefaultGameSettings = null);
 
     /// The launcher's state, apart from its window: the settings file's rows (as the main menu's
     /// Moono Tweaks screen has them, TweakRowState), written to the same file at each change;
     /// the version and the game's build. Plain .NET (the tests drive it).
     internal sealed partial class LauncherModel
     {
-        public readonly LauncherContext C;
+        public LauncherContext C;
         /// The save the game starts into (the Play page's Continue or Load), null for the menu.
         public string? SaveToLoad;
         public PlayerSettings Settings;
@@ -51,9 +52,9 @@ namespace OniMoono.Host.Launcher
         {
             var o = C.Options;
             return EffectiveOptions.Resolve(GameTweakNames.All, GameTweakNames.ChangingBehaviour, o.GameTweaks, o.Splash, o.FrameStats, file, o.LogPaths, o.Gpu,
-                o.Renderer, o.Dxgi, GameTweakNames.OffByDefault, commandLineGc: o.Gc, commandLineStallRepeats: o.StallRepeats, commandLineAutoHdr: o.AutoHdr,
+                o.Renderer, o.Dxgi, GameTweakNames.OffByDefault, commandLineGc: o.Gc, commandLineGcPinning: o.GcPinning, commandLineLargePages: o.LargePages, commandLineStallRepeats: o.StallRepeats, commandLineAutoHdr: o.AutoHdr,
                 commandLineSandbox: o.Sandbox, commandLineLauncher: o.Launcher, commandLineAsyncCamera: o.AsyncCamera,
-                commandLineSmoothCameraMargin: o.SmoothCameraMargin, commandLineRenderScale: o.RenderScale);
+                commandLineSmoothCameraMargin: o.SmoothCameraMargin, costingSpeed: GameTweakNames.CostingSpeed);
         }
 
         /// Where the game records the tweaks it found unavailable, for the launcher.
@@ -84,7 +85,10 @@ namespace OniMoono.Host.Launcher
         {
             var state = OwnState(row);
             if (!state.Locked && TweakRowState.NeedsRow(row, r => Rows.Contains(r) ? State(r).Value : 0) is { } needed)
-                return (state.Value, state.Default, true, LauncherText.T("NEEDS_ROW", LauncherText.Tweak(TweakStrings.RowKey(needed, "TITLE"), needed.Title)));
+                return (state.Value, state.Default, true, row.RequiresChoice is { } choice
+                    ? LauncherText.T("NEEDS_CHOICE", LauncherText.Tweak(TweakStrings.RowKey(needed, "TITLE"), needed.Title),
+                        LauncherText.Tweak(TweakStrings.ChoiceKey(needed, choice), TweakStrings.ChoiceEnglish(needed, choice)))
+                    : LauncherText.T("NEEDS_ROW", LauncherText.Tweak(TweakStrings.RowKey(needed, "TITLE"), needed.Title)));
             return state;
         }
 

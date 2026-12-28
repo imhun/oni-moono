@@ -23,7 +23,7 @@
  * work there is no drag and drop of the zip: "Show in folder" and "Copy path" instead, and a copy
  * of the zip in Downloads, which a browser's file picker shows without hidden folders.
  *
- * SDL 3 and SDL3_ttf (BRUTAL's builds, beside this executable) are loaded only here. */
+ * SDL 3 and SDL3_ttf (beside this executable) are loaded only here. */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -2094,6 +2094,21 @@ static void apply_theme(void)
         p.ring = p.pri;
         cw.pal = p;
     }
+}
+
+int crash_spawn_window(const char *exe, const char *number)
+{
+    size_t count = 0, kept = 0;
+    while (environ[count]) count++;
+    char **variables = calloc(count + 1, sizeof *variables);
+    if (!variables) return 0;
+    for (size_t i = 0; i < count; i++)
+        if (strncmp(environ[i], "LD_PRELOAD=", 11) != 0 && !strstr(environ[i], "DYLD_INSERT_LIBRARIES=")) variables[kept++] = environ[i];
+    char *args[] = { (char *)exe, (char *)"--crash-window", (char *)number, NULL };
+    pid_t child;
+    int failed = posix_spawn(&child, exe, NULL, NULL, args, variables);
+    free(variables);
+    return !failed;
 }
 
 int crash_window_main(int argc, char **argv)

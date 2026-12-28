@@ -7,6 +7,7 @@
     <!-- Harmony records its patches with BinaryFormatter (as in the host). -->
     <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
   </PropertyGroup>
+  <Import Project="../../src/OniMoono.NativeLibs/NativeLibs.props" />
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
@@ -24,6 +25,8 @@
   <ItemGroup>
     <!-- What the tests need of the game install, and the skips without it (GameInstall). -->
     <Compile Include="../Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <!-- ShaderSurvey's reader of a data folder's shaders, for HumanAtlasSpirvTests. -->
+    <Compile Include="../../tools/ShaderSurvey/Data.cs;../../tools/ShaderSurvey/ShaderPack.cs" Link="ShaderSurvey/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <!-- The engine is process-global, like Unity's: tests run one at a time. -->
@@ -43,6 +46,9 @@
     <Compile Include="../../src/OniMoono.Host/CachePrune.cs" Link="Host/CachePrune.cs" />
     <!-- The host's settings precedence and file (PlayerSettingsTests): plain .NET, compiled in. -->
     <Compile Include="../../src/OniMoono.Host/PlayerSettings.cs" Link="Host/PlayerSettings.cs" />
+    <Compile Include="../../src/OniMoono.Host/ModHolds.cs" Link="Host/ModHolds.cs" />
+    <!-- The Steamworks.NET port's mod holds (ModHoldsTests): plain .NET, compiled in. -->
+    <Compile Include="../../src/ThirdParty/Steamworks.NET/Runtime/MoonoModHolds.cs" Link="Steamworks/MoonoModHolds.cs" />
     <Compile Include="../../src/OniMoono.Host/TweakRowState.cs" Link="Host/TweakRowState.cs" />
     <!-- Game plugins bound before the runtime's probing (GamePluginsTests, #74). -->
     <Compile Include="../../src/OniMoono.Host/GamePlugins.cs" Link="Host/GamePlugins.cs" />
@@ -56,6 +62,7 @@
     <Compile Include="../../src/OniMoono.TestHooks/HookOptions.cs" Link="TestHooks/HookOptions.cs" />
     <!-- The garbage collection option's decisions (GcModeTests). -->
     <Compile Include="../../src/OniMoono.Host/GcMode.cs" Link="Host/GcMode.cs" />
+    <Compile Include="../../src/OniMoono.Host/LargePages.cs" Link="Host/LargePages.cs" />
     <Compile Include="../../src/OniMoono.Host/NativeHost.cs" Link="Host/NativeHost.cs" />
     <!-- The Auto HDR option's registry values (AutoHdrTests). -->
     <Compile Include="../../src/OniMoono.Host/AutoHdr.cs" Link="Host/AutoHdr.cs" />
@@ -79,6 +86,7 @@
     <Compile Include="../../src/OniMoono.Host/Sandbox/BrokerService.cs" Link="Host/Sandbox/BrokerService.cs" />
     <Compile Include="../../src/OniMoono.Host/Sandbox/SandboxDenied.cs" Link="Host/Sandbox/SandboxDenied.cs" />
     <Compile Include="../../src/OniMoono.Host/Sandbox/SandboxLinks.cs" Link="Host/Sandbox/SandboxLinks.cs" />
+    <Compile Include="../../src/OniMoono.Host/Sandbox/NamedLog.cs" Link="Host/Sandbox/NamedLog.cs" />
     <Compile Include="../../src/OniMoono.Host/Sandbox/GrantedPaths.cs" Link="Host/Sandbox/GrantedPaths.cs" />
     <Compile Include="../../src/OniMoono.Host/Sandbox/FolderOpening.cs" Link="Host/Sandbox/FolderOpening.cs" />
     <Compile Include="../../src/OniMoono.Host/Sandbox/StartRoute.cs" Link="Host/Sandbox/StartRoute.cs" />
@@ -110,6 +118,7 @@
     <Compile Include="../../src/OniMoono.Host/UpdatedNotice.cs" Link="Host/UpdatedNotice.cs" />
     <!-- Unity's player arguments, read or ignored (UnityArgumentsTests). -->
     <Compile Include="../../src/OniMoono.Host/UnityArguments.cs" Link="Host/UnityArguments.cs" />
+    <Compile Include="../../src/OniMoono.Host/EpicLogin.cs" Link="Host/EpicLogin.cs" />
     <!-- The standalone launch and the versioned install (LaunchTests, InstallTests). -->
     <Compile Include="../../src/OniMoono.Host/Launch/*.cs" Link="Host/Launch/%(Filename)%(Extension)" />
     <Compile Include="../../src/OniMoono.Host/Install/*.cs" Link="Host/Install/%(Filename)%(Extension)" />
@@ -138,14 +147,24 @@
     <Compile Include="../../src/OniMoono.Host/Launcher/WorkshopFiles.cs" Link="Host/Launcher/WorkshopFiles.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/ModRecords.cs" Link="Host/Launcher/ModRecords.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/ModSources.cs" Link="Host/Launcher/ModSources.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/ModSettings.cs" Link="Host/Launcher/ModSettings.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/ModArchive.cs" Link="Host/Launcher/ModArchive.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/ModHistory.cs" Link="Host/Launcher/ModHistory.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/GitHubApi.cs" Link="Host/Launcher/GitHubApi.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/ReleaseNotesStore.cs" Link="Host/Launcher/ReleaseNotesStore.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/SaveFiles.cs" Link="Host/Launcher/SaveFiles.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/UiRules.cs" Link="Host/Launcher/UiRules.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/TitleBar.cs" Link="Host/Launcher/TitleBar.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/TaskbarProgress.cs" Link="Host/Launcher/TaskbarProgress.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/TextEdit.cs" Link="Host/Launcher/TextEdit.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/TextSelection.cs" Link="Host/Launcher/TextSelection.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/TouchScroll.cs" Link="Host/Launcher/TouchScroll.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/PageHistory.cs" Link="Host/Launcher/PageHistory.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/SearchMatch.cs" Link="Host/Launcher/SearchMatch.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/NameTyping.cs" Link="Host/Launcher/NameTyping.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/WindowPlace.cs" Link="Host/Launcher/WindowPlace.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/RichText.cs" Link="Host/Launcher/RichText.cs" />
+    <Compile Include="../../src/OniMoono.Host/Launcher/MarkedText.cs" Link="Host/Launcher/MarkedText.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/LauncherText.cs" Link="Host/Launcher/LauncherText.cs" />
     <Compile Include="../../src/OniMoono.Host/Launcher/VersionsText.cs" Link="Host/Launcher/VersionsText.cs" />
     <Compile Include="../../src/OniMoono.Host/SettingsEdit.cs" Link="Host/SettingsEdit.cs" />
@@ -176,6 +195,11 @@
     <Compile Include="../../src/OniMoono.GameTweaks/DueChecks.cs" Link="GameTweaks/DueChecks.cs" />
     <!-- The critter-needs-first game tweak's threat turns (ThreatTurnsTests). -->
     <Compile Include="../../src/OniMoono.GameTweaks/ThreatTurns.cs" Link="GameTweaks/ThreatTurns.cs" />
+    <!-- The critter-needs-first game tweak's share of the turns and its waiting critters (TurnShareTests). -->
+    <Compile Include="../../src/OniMoono.GameTweaks/TurnShare.cs" Link="GameTweaks/TurnShare.cs" />
+    <Compile Include="../../src/OniMoono.GameTweaks/WaitingTurns.cs" Link="GameTweaks/WaitingTurns.cs" />
+    <!-- The more-critter-turns game tweak's count (CritterTurnCountTests). -->
+    <Compile Include="../../src/OniMoono.GameTweaks/CritterTurnCount.cs" Link="GameTweaks/CritterTurnCount.cs" />
     <!-- The off-world-fallers game tweak's passes against the game's gravity step (OffWorldFallersTests). -->
     <Compile Include="../../src/OniMoono.GameTweaks/OffWorldFallersCore.cs" Link="GameTweaks/OffWorldFallersCore.cs" />
     <!-- The sim-step-pace game tweak's frame against the game's SimEveryTick (SimStepPaceTests). -->
@@ -209,6 +233,9 @@
     <Compile Include="../../src/OniMoono.GameTweaks/ReachabilityIndex.cs" Link="GameTweaks/ReachabilityIndex.cs" />
     <!-- The mod overlaps with the tweaks: grading, the log and the tooltips (ModOverlapsTests). -->
     <Compile Include="../../src/OniMoono.GameTweaks/ModOverlapsCore.cs" Link="GameTweaks/ModOverlapsCore.cs" />
+    <!-- The fix-crash-blame game tweak's rules and the host's reader of mods' references (CrashBlameTests). -->
+    <Compile Include="../../src/OniMoono.GameTweaks/CrashBlameCore.cs" Link="GameTweaks/CrashBlameCore.cs" />
+    <Compile Include="../../src/OniMoono.Host/CrashBlameRefs.cs" Link="Host/CrashBlameRefs.cs" />
     <!-- The tweaks' stand-down check for mods' patches (ForeignPatchesTests). -->
     <Compile Include="../../src/OniMoono.GameTweaks/ForeignPatches.cs" Link="GameTweaks/ForeignPatches.cs" />
     <!-- The fast-save-roots game tweak's search (SaveRootsTests). -->
@@ -232,6 +259,9 @@
     <Compile Include="../../src/OniMoono.GameTweaks/TimelapseFrame.cs" Link="GameTweaks/TimelapseFrame.cs" />
     <Compile Include="../../src/OniMoono.GameTweaks/AsyncCameraCells.cs" Link="GameTweaks/AsyncCameraCells.cs" />
     <Compile Include="../../src/OniMoono.GameTweaks/AsyncCameraBounds.cs" Link="GameTweaks/AsyncCameraBounds.cs" />
+    <Compile Include="../../src/OniMoono.GameTweaks/AsyncCameraDrag.cs" Link="GameTweaks/AsyncCameraDrag.cs" />
+    <Compile Include="../../src/OniMoono.GameTweaks/AsyncCameraHeldClock.cs" Link="GameTweaks/AsyncCameraHeldClock.cs" />
+    <Compile Include="../../src/OniMoono.GameTweaks/AsyncCameraLanding.cs" Link="GameTweaks/AsyncCameraLanding.cs" />
     <!-- The fix-load-screen-clicks game tweak's check for the bug (LoadScreenClickBugTests). -->
     <Compile Include="../../src/OniMoono.GameTweaks/LoadScreenClickBug.cs" Link="GameTweaks/LoadScreenClickBug.cs" />
     <!-- The fast-jobs game tweak's worker wakes (WorkerWakesTests). -->

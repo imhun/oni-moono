@@ -3,7 +3,7 @@
  * suspended (a blocking collection, a long frame, an autosave) and the view keeps moving.
  *
  * It has a Vulkan device of its own on the game's GPU, so its own queue: nothing it waits for can
- * be held by a suspended managed thread (Brutal's Queue takes a managed lock around each submit,
+ * be held by a suspended managed thread (the Vulkan queue takes a managed lock around each submit,
  * and the game's GPUs offer one graphics queue: lavapipe, RADV, ANV). While it runs it owns the
  * window's swapchain (the presenter gives its own up first) and presents every picture, game
  * frames too.
@@ -235,6 +235,8 @@ typedef struct Camera {
      * (camera_glide_steer); 0: none yet. */
     CameraPose drawn;
     double drawnFor;
+    /* drawnFor for the launcher's key events (moono_camera_drawn_for), read without the lock. */
+    _Atomic double drawnForShared;
     /* Display timing (VK_GOOGLE_display_timing): which presents moved, by present ID. */
     int timing;
     uint32_t presentId, lastTimedId;
@@ -244,6 +246,9 @@ typedef struct Camera {
 
 static pthread_mutex_t viewLock = PTHREAD_MUTEX_INITIALIZER;
 static CameraView displayed = { -1, 0, 0, 0, 0, 0, 0, 0, 0 };
+/* Pan buttons going down whose grip is being steered (moono_camera_grip): until each is, every
+ * picture drawn holds the view `displayed` gave them. Under viewLock. */
+static int gripHolds;
 
 static double seconds(void)
 {
@@ -730,18 +735,20 @@ static void count_snap(Camera *c, const CameraFrame *next, double now)
     if (c->first || next->generation != c->frame.generation || next->width != c->frame.width || next->height != c->frame.height) {
         c->glide.duration = 0;
         c->drawnFor = 0;
+        atomic_store_explicit(&c->drawnForShared, 0, memory_order_relaxed);
         return;
     }
+    camera_motion_limits(&c->motion, next->path.left, next->path.bottom, next->path.width, next->path.height, next->path.aspect);
+    CameraGlide kept = c->glide;
     int handover = camera_glide_tracks_path(&c->glide, c->frame.dragButton, next->dragButton);
+    if (handover == CAMERA_HANDOVER_GRIP) camera_glide_grip_zoom(&c->glide, kept, c->drawn, c->drawnFor, next->height, &next->path);
     if (handover == CAMERA_HANDOVER_GRIP || (handover == CAMERA_HANDOVER_FROM_DRAWN && !(c->drawnFor > 0))) return;
     int moving = now < c->frame.path.start + c->frame.path.duration || now < next->path.start + next->path.duration;
-    /* A drag's end: from the picture drawn last, still on the screen until the next one. */
-    double at = handover == CAMERA_HANDOVER_FROM_DRAWN ? fmax(c->drawnFor, now) : now;
-    CameraPose was = handover == CAMERA_HANDOVER_FROM_DRAWN ? c->drawn : camera_glided(&c->glide, camera_at(&c->frame.path, now), now);
-    CameraPose is = camera_at(&next->path, at);
-    double jump = camera_motion_jump(was.x, was.y, is.x, is.y, is.size, next->height);
-    if (camera_glide_start(&c->glide, was, is, jump, &next->path, at)) camera_motion_glide(&c->motion, jump, moving);
-    else camera_motion_snap(&c->motion, jump, moving);
+    const CameraPose *released = handover == CAMERA_HANDOVER_FROM_DRAWN ? &c->drawn : NULL;
+    double jump;
+    if (camera_glide_handover(&c->glide, &c->frame.path, &next->path, released, c->drawnFor, next->height, now, &jump))
+        camera_motion_glide(&c->motion, jump, moving, next->path.flight != 0);
+    else camera_motion_snap(&c->motion, jump, moving, next->path.flight != 0);
 }
 
 static int publish(Camera *c, const CameraFrame *next)
@@ -979,7 +986,7 @@ static int draw(Camera *c)
     pthread_mutex_lock(&c->lock);
     if (c->first) { pthread_mutex_unlock(&c->lock); return 1; }
     double now = seconds();
-    double period = camera_period(c->frame.hz);
+    double period = camera_period_of(c->frame.hz, c->refreshCycle);
     double tick = camera_tick(now, c->lastDisplayTick, period);
     int windowed = c->xcb.connection != NULL;
     Pointer pointer = { 0 };
@@ -1011,8 +1018,16 @@ static int draw(Camera *c)
         if (pointer.known && foreground && !(pointer.mask & x11_button(c->heldButton))) next = c->current;
         else c->heldButton = 0;
     }
+    /* `displayed` is the picture drawn last, even before its present: a pan button's grip read
+     * from it (moono_camera_grip) is where the view is held from, and a picture drawn past it would
+     * step back once the grip's steer came. */
+    pthread_mutex_lock(&viewLock);
+    next = camera_grip_hold(gripHolds, c->drawnFor, displayed.generation == c->frame.generation, c->drawn, next);
     c->drawn = next;
     c->drawnFor = tick + period;
+    atomic_store_explicit(&c->drawnForShared, c->drawnFor, memory_order_relaxed);
+    displayed = camera_shown(&c->frame, next);
+    pthread_mutex_unlock(&viewLock);
     c->active = now < c->frame.path.start + c->frame.path.duration || (foreground && c->frame.hasPointer && pointer.known) || drag;
     if (!c->dirty && dx == c->pointerDeltaX && dy == c->pointerDeltaY && camera_same_pose(next, c->current)) {
         pthread_mutex_unlock(&c->lock);
@@ -1107,10 +1122,6 @@ static int draw(Camera *c)
                 c->pointerDeltaY = dy;
                 c->dirty = 0;
                 c->current = next;
-                CameraView shown = camera_shown(&c->frame, next);
-                pthread_mutex_lock(&viewLock);
-                displayed = shown;
-                pthread_mutex_unlock(&viewLock);
             }
         }
     }
@@ -1141,7 +1152,7 @@ static void *run(void *arg)
         if (stop) break;
         if (due > seconds()) sleep_until(due);
         if (!draw(c)) { fail(c); break; }
-        double period = camera_period(hz), now = seconds();
+        double period = camera_period_of(hz, c->refreshCycle), now = seconds();
         if (due == 0 || now - due > period * 4) due = now;
         due += period;
         if (due < now - period) due = now;
@@ -1476,7 +1487,9 @@ EXPORT int moono_camera_steer(Camera *c, unsigned handovers, const CameraFrame *
         c->frame.path = steered->path;
         c->frame.keysWithoutFocus = steered->keysWithoutFocus;
         /* A pan button the frame did not take: its grip, and a release's end of the hold. */
+        CameraGlide kept = c->glide;
         int glide = camera_glide_tracks_path(&c->glide, c->frame.dragButton, steered->dragButton);
+        if (glide == CAMERA_HANDOVER_GRIP) camera_glide_grip_zoom(&c->glide, kept, c->drawn, c->drawnFor, c->frame.height, &c->frame.path);
         c->frame.dragButton = steered->dragButton;
         c->frame.anchorX = steered->anchorX;
         c->frame.anchorY = steered->anchorY;
@@ -1485,8 +1498,7 @@ EXPORT int moono_camera_steer(Camera *c, unsigned handovers, const CameraFrame *
         /* The picture drawn last can be past where the steered trajectory has the view then: ease from it. */
         if (glide && c->drawnFor > 0) {
             CameraPose is = camera_at(&c->frame.path, c->drawnFor);
-            double pixels = camera_motion_jump(c->drawn.x, c->drawn.y, is.x, is.y, is.size, c->frame.height) +
-                fabs(c->drawn.size - is.size) * c->frame.height / (2 * fmax(is.size, 1e-6));
+            double pixels = camera_pose_gap(c->drawn, is, c->frame.height);
             camera_glide_steer(&c->glide, c->drawn, c->drawnFor, pixels, &c->frame.path);
         }
         camera_motion_steer(&c->motion, eventTime, c->counters.lastHandover);
@@ -1564,10 +1576,29 @@ EXPORT void moono_camera_motion(Camera *c, CameraMotionReport *out)
 /* 1 when the refresh counts come from the display (VK_GOOGLE_display_timing). */
 EXPORT int moono_camera_display_timed(Camera *c) { return c->timing; }
 
+/* The refresh the last picture was drawn for (0: none yet): a pan key's up in the sandbox's
+ * launcher keeps its drive through the step that picture showed (CameraSteer.Key). */
+EXPORT double moono_camera_drawn_for(Camera *c) { return atomic_load_explicit(&c->drawnForShared, memory_order_relaxed); }
+
 EXPORT void moono_camera_read(CameraView *out)
 {
     pthread_mutex_lock(&viewLock);
     *out = displayed;
+    pthread_mutex_unlock(&viewLock);
+}
+
+/* A pan button going down (the sandbox's launcher, raw input): `hold` 1 reads the view shown into
+ * `out`, which grips there, and holds every picture drawn from then on at it, so none moves past
+ * the grip before its steer is in; `hold` 0, once the steer is in or refused, lets the view go on
+ * (async-camera.cpp's camera_grip). */
+EXPORT void moono_camera_grip(int hold, CameraView *out)
+{
+    pthread_mutex_lock(&viewLock);
+    if (hold) {
+        gripHolds++;
+        if (out) *out = displayed;
+    } else if (gripHolds > 0)
+        gripHolds--;
     pthread_mutex_unlock(&viewLock);
 }
 
@@ -1673,7 +1704,7 @@ static unsigned xi_request(uint8_t opcode, int hasReply, void *body, size_t size
 
 static CameraFrame input_steered(const CameraFrame *f, int *changed)
 {
-    SteerFrame in = { .path = f->path, .width = f->width, .height = f->height, .renderHeight = f->renderHeight, .dragButton = f->dragButton,
+    SteerFrame in = { .path = f->path, .generation = f->generation, .width = f->width, .height = f->height, .renderHeight = f->renderHeight, .dragButton = f->dragButton,
         .releaseSequence = f->releaseSequence, .anchorX = f->anchorX, .anchorY = f->anchorY,
         .keysWithoutFocus = f->keysWithoutFocus, .cameraKeys = f->cameraKeys, .inputSequence = f->inputSequence }, out;
     *changed = camera_steer_apply(&input.state.steer, &in, &out) != 0;
@@ -1701,7 +1732,7 @@ static void input_steer_attached(double time)
 static SteerArea input_shown_view(void)
 {
     pthread_mutex_lock(&viewLock);
-    SteerArea a = { displayed.left, displayed.bottom, displayed.width, displayed.height };
+    SteerArea a = { displayed.left, displayed.bottom, displayed.width, displayed.height, displayed.generation };
     pthread_mutex_unlock(&viewLock);
     return a;
 }
@@ -1740,9 +1771,8 @@ static void input_pointer(void)
 static void input_release_all(double time)
 {
     while (input.state.heldKeyCount > 0) {
-        int key = input.state.heldKeys[input.state.heldKeyCount - 1], unity = 0;
-        for (int i = 0; i < 512; i++) if (input.glfwByScan[i] == key) { unity = input.unityByScan[i]; break; }
-        if (camera_input_key(&input.state, key, unity, 0, time)) input_steer_attached(time);
+        int key = input.state.heldKeys[input.state.heldKeyCount - 1];
+        if (camera_input_key(&input.state, key, 0, 0, time)) input_steer_attached(time);
     }
     for (int b = 0; b < 8; b++)
         if ((input.state.heldButtons & (1 << b)) && camera_input_button(&input.state, b, 0, time, input_shown_view())) input_steer_attached(time);
@@ -1839,7 +1869,14 @@ static void input_button(int detail, int down, int source, double time)
     if (!front && down) return;
     input_pointer();
     pthread_mutex_lock(&input.lock);
-    if (camera_input_button(&input.state, glfw, down, time, input_shown_view())) input_steer_attached(time);
+    if (down) {
+        /* The view holds where the grip is read until its steer is in (moono_camera_grip). */
+        CameraView grip;
+        moono_camera_grip(1, &grip);
+        SteerArea area = { grip.left, grip.bottom, grip.width, grip.height, grip.generation };
+        if (camera_input_button(&input.state, glfw, 1, time, area)) input_steer_attached(time);
+        moono_camera_grip(0, NULL);
+    } else if (camera_input_button(&input.state, glfw, 0, time, input_shown_view())) input_steer_attached(time);
     pthread_mutex_unlock(&input.lock);
 }
 
@@ -1993,6 +2030,14 @@ EXPORT int moono_camera_input_start(uintptr_t window, const int *glfwByScan, con
     return atomic_load(&input.started) == 1;
 }
 
+/* Unity's KeyCode for each scancode again: the keyboard layout changed (CameraInput). */
+EXPORT void moono_camera_input_layout(const int *unityByScan)
+{
+    pthread_mutex_lock(&input.lock);
+    memcpy(input.unityByScan, unityByScan, sizeof input.unityByScan);
+    pthread_mutex_unlock(&input.lock);
+}
+
 EXPORT const char *moono_camera_input_why(void) { return input.why; }
 
 /* Steer `c` (null: none) from here on; its next frames count the events from now. */
@@ -2045,6 +2090,14 @@ EXPORT int moono_camera_input_took(int kind, int code, int action, double now, d
     if (kind == INPUT_KEY && action == 2) { *time = now; return 0; }
     pthread_mutex_lock(&input.lock);
     int matched = camera_input_match(&input.state, kind, code, action, now, time);
+    pthread_mutex_unlock(&input.lock);
+    return matched;
+}
+
+EXPORT int moono_camera_input_took_grab(int button, int action, double now, CameraGrab *grab)
+{
+    pthread_mutex_lock(&input.lock);
+    int matched = camera_input_match_grab(&input.state, button, action, now, grab);
     pthread_mutex_unlock(&input.lock);
     return matched;
 }

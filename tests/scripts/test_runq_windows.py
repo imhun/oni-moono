@@ -34,6 +34,17 @@ class Environment(unittest.TestCase):
         self.assertNotIn('DISPLAY', env)
         self.assertEqual(env['SDL_AUDIODRIVER'], 'dummy')
 
+    def test_monitor_option_moves_one_job_and_its_rule(self):
+        # --monitor 1 (a run the user allowed there): that job's env and rule say 1, others stay 2.
+        j = job(monitor=1)
+        env = winenv.job_env({}, j, {'lanes': [], 'needs': j['needs']}, CFG, TEMP)
+        self.assertEqual(env['ONI_WIN_MONITOR'], '1')
+        self.assertEqual(winenv.job_monitor(j, CFG), 1)
+        self.assertEqual(winenv.job_monitor(job(), CFG), 2)
+        on1 = 'OniMoono.exe -monitor 1 --no-focus --run-home C:\\x\\oni-runq\\j0000042\\home'
+        self.assertEqual(winenv.violations(on1, winenv.job_monitor(j, CFG)), [])
+        self.assertTrue(winenv.violations(on1, winenv.job_monitor(job(), CFG)))
+
     def test_callers_run_home_is_kept_and_matched(self):
         j = job()
         env = winenv.job_env({'ONI_RUN_HOME': 'C:\\runs\\gc79-home'}, j, {'lanes': [], 'needs': j['needs']}, CFG, TEMP)
@@ -127,6 +138,33 @@ class Volume(unittest.TestCase):
         self.assertEqual(out.count('Volume_Master'), 1)
         self.assertIn('ints: {}', out)
 
+    def test_custom_data_folder(self):
+        # The launcher's game data folder (#210): the mute goes there, never to the default.
+        with tempfile.TemporaryDirectory() as home:
+            record = os.path.join(home, 'AppData', 'Local', 'oni-moono', 'data-folder.json')
+            os.makedirs(os.path.dirname(record))
+            with open(record, 'w') as f:
+                f.write('{"folder": "Z:\\\\nowhere\\\\Klei\\\\OxygenNotIncluded"}')
+            winenv.mute_prefs(home)
+            self.assertFalse(os.path.exists(os.path.join(home, 'Documents')), 'a missing custom folder: nothing written')
+            with open(record, 'w') as f:
+                f.write('{ damaged')
+            winenv.mute_prefs(home)
+            self.assertFalse(os.path.exists(os.path.join(home, 'Documents')), 'an unreadable record: nothing written')
+            with open(record, 'w') as f:
+                f.write('{}')
+            winenv.mute_prefs(home)
+            self.assertTrue(os.path.exists(os.path.join(home, 'Documents', 'Klei', 'OxygenNotIncluded', 'kplayerprefs.yaml')))
+
+    def test_data_folder_maps_the_record(self):
+        with tempfile.TemporaryDirectory() as home:
+            record = os.path.join(home, 'AppData', 'Local', 'oni-moono', 'data-folder.json')
+            os.makedirs(os.path.dirname(record))
+            with open(record, 'w') as f:
+                f.write('{"folder": "C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\Klei\\\\OxygenNotIncluded"}')
+            folder = '/mnt/c/Users/x/AppData/Local/Klei/OxygenNotIncluded'
+            self.assertEqual(winenv.data_folder(home), folder if os.path.isdir(folder) else None)
+
 
 class Rules(unittest.TestCase):
     def test_violations(self):
@@ -167,9 +205,36 @@ class Rules(unittest.TestCase):
         self.assertFalse(winenv.user_playing([]))
         self.assertTrue(winenv.user_playing([orig, user]))
         self.assertTrue(winenv.user_playing([moono]))
+        # A test build they play from Downloads is theirs; a test's run from there is not.
+        given = '"C:\\Users\\u\\Downloads\\moono-test\\player\\OniMoono.exe"'
+        self.assertTrue(winenv.user_playing([{'pid': 9, 'cmdline': given}]))
+        self.assertFalse(winenv.legacy_test_game(given))
+        self.assertFalse(winenv.user_playing([{'pid': 9, 'cmdline': given + ' --run-home C:\\T\\h'}]))
         self.assertTrue(winenv.legacy_test_game(bepinex['cmdline']))
         # A game the daemon tied to a job is not the user's.
         self.assertFalse(winenv.user_playing([user], attributed={5}))
+
+    def test_moonos_launcher_alone_is_not_the_user_playing(self):
+        exe = '"C:\\Users\\u\\AppData\\Local\\oni-moono\\versioned\\OniMoono.exe"'
+
+        def player(pid, parent, loaded=False, args='', created=1000, unread=0):
+            return {'pid': pid, 'parent': parent, 'cmdline': exe + args, 'created': created, 'loaded': loaded, 'unread': unread}
+
+        entry, watch = player(10, 1, loaded=None), player(11, 10, loaded=None, args=' --crash-watch 240 24c')
+        launcher = player(12, 10)
+        idle = [entry, watch, launcher, player(13, 12, loaded=None, args=' --crash-watch 224 230')]
+        self.assertFalse(winenv.user_playing(idle, now=5000))
+        # Play: the game runs under the launcher, from its first second.
+        self.assertTrue(winenv.user_playing([*idle, player(14, 12, loaded=True)], now=5000))
+        self.assertTrue(winenv.user_playing([*idle, player(14, 12, created=4990)], now=5000))
+        # Without the launcher the game is the entry point's child itself.
+        self.assertTrue(winenv.user_playing([entry, player(12, 10, loaded=True)], now=5000))
+        self.assertTrue(winenv.user_playing([entry, launcher], now=1030))
+        # What can't be read (the sandboxed game) counts as a game.
+        self.assertTrue(winenv.user_playing([entry, player(12, 10, loaded=None)], now=5000))
+        self.assertTrue(winenv.user_playing([entry, player(12, 10, unread=1)], now=5000))
+        # The launcher is still the user's, never a test game to end.
+        self.assertFalse(winenv.legacy_test_game(launcher['cmdline']))
 
     def test_background_games_are_neither_tests_to_kill_nor_the_users(self):
         paths = CFG['background_game_paths']

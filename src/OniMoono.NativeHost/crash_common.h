@@ -82,6 +82,78 @@ typedef struct
  * own lines, into `out` (always NUL-terminated, cut at its end); its length. */
 size_t crash_scrub(const crash_hide *h, const char *text, size_t n, char *out, size_t most);
 
+
+/* Breadcrumbs (ARCHITECTURE §7, "Breadcrumbs"): what the game's main thread and its renderer's
+ * device thread are in, kept by the game in the page it shares with the watcher
+ * (OniMoono.Engine.Breadcrumbs writes it; moono_crash_crumbs gives it to the game), read by the
+ * watcher on a hang or crash. The hot path is a store or two: an id per callback, per phase, per
+ * device operation. Names are written once, when an id is made: a type's or message's, a phase's,
+ * an operation's. Ids start at 1; 0 is none. Message ids are below 64 (CRASH_CRUMB_MESSAGE_BITS),
+ * so a callback is (type id << 6) | message id in one int. The game writes it, so the watcher
+ * reads every field as untrusted: offsets and counts checked, text through crash_put_line. */
+#define CRASH_CRUMB_MESSAGE_BITS 6
+#define CRASH_CRUMB_NAMES_MOST 8192
+#define CRASH_CRUMB_POOL (256 * 1024)
+#define CRASH_CRUMB_NAME_MOST 200   /* bytes of a name the record takes */
+typedef struct
+{
+    volatile int32_t main;           /* the main thread's callback: (type << 6) | message; 0 none */
+    volatile int32_t main_seq;       /* callbacks the main thread has entered, wrapping */
+    volatile int32_t phase;          /* a name: the main thread's coarse phase (frame part, load step) */
+    volatile int32_t device;         /* a name: the device thread's operation started last */
+    volatile int32_t device_seq;     /* operations the device thread has started, wrapping */
+    volatile int32_t names;          /* names written: ids 1..names; moved after each is whole */
+    volatile uint32_t device_thread; /* the device thread's id (as the dumps name threads); 0 none */
+    volatile int32_t load;           /* 0: no colony load; else the load's progress count, wrapping past 0 */
+    uint32_t name_at[CRASH_CRUMB_NAMES_MOST];   /* name id's offset in pool (UTF-8, NUL-ended) */
+    char pool[CRASH_CRUMB_POOL];
+} crash_crumbs;
+
+/* The watcher's view of the main thread's breadcrumb over time: the callback, its sequence and
+ * the frame as last seen, and since when (ms, the watcher's clock) they have stayed the same;
+ * `moved_ms` also moves with the colony load's progress. */
+typedef struct
+{
+    int seen;
+    int32_t main, main_seq, phase, frame, load;
+    uint64_t since_ms, moved_ms;
+} crash_crumb_sample;
+
+/* A look at the breadcrumbs at `now_ms`, the game's frame `frame`: `since_ms` moves when the
+ * callback, its sequence, the phase or the frame changed; `moved_ms` then too, and when the
+ * colony load's progress changed. */
+void crash_crumb_take(crash_crumb_sample *s, const crash_crumbs *c, int32_t frame, uint64_t now_ms);
+
+/* Name `id`, or "#ID" when the record has none for it. */
+void crash_put_crumb_name(crash_out *o, const crash_crumbs *c, int32_t id);
+
+/* crash_put_main_crumb's `now_ms` for an end that was a crash: "when the game crashed" in place
+ * of the time, which would count on while the crashed process is held (Windows Error Reporting,
+ * a crash reporter) and read as a stall; and for a line without a time. */
+#define CRASH_CRUMB_CRASHED UINT64_MAX
+#define CRASH_CRUMB_UNTIMED (UINT64_MAX - 1)
+
+/* "the main thread was in Type.Message for at least N ms (P)", "the main thread was in no
+ * script's callback for at least N ms (P)", P the phase; "... when the game crashed (P)" for
+ * CRASH_CRUMB_CRASHED, "... (P)" for CRASH_CRUMB_UNTIMED; nothing when it has never been
+ * anywhere (returns 0). */
+int crash_put_main_crumb(crash_out *o, const crash_crumbs *c, const crash_crumb_sample *s, uint64_t now_ms);
+
+/* A hang during a colony load (ARCHITECTURE §7, "Hangs"): the game's own deserialization of a
+ * large save can keep the main thread from the window's messages for seconds while it makes
+ * progress. While `c->load` is set the hang's dump waits as long as the load moves: until the
+ * main thread's progress (its callback and their count, its phase, the frame, the load's
+ * progress count) has stood still for CRASH_LOAD_STALL_MS, or the window has not answered for
+ * CRASH_LOAD_HANG_MOST_MS whatever moves (a load that loops). `hung_ms`: since the window last
+ * answered. 1 while the dump waits; 0 outside a load. */
+#define CRASH_LOAD_STALL_MS 15000
+#define CRASH_LOAD_HANG_MOST_MS 60000
+int crash_load_waits(const crash_crumbs *c, const crash_crumb_sample *s, uint64_t hung_ms, uint64_t now_ms);
+
+/* "the device thread's last operation started: NAME (thread T, operation N)", or nothing when
+ * none was recorded (returns 0). */
+int crash_put_device_crumb(crash_out *o, const crash_crumbs *c);
+
 #ifdef __cplusplus
 }
 #endif

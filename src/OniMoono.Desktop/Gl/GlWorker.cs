@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using Brutal.GlfwApi;
+using static OniMoono.Desktop.Glfw;
 
 namespace OniMoono.Desktop.Gl
 {
@@ -13,7 +13,7 @@ namespace OniMoono.Desktop.Gl
     /// one has been executed. Work whose result the main thread needs (pixel read-back,
     /// program compilation, diagnostics) is a call that runs after everything recorded before
     /// it and waits for it.
-    internal sealed class GlWorker : IDisposable
+    internal sealed unsafe class GlWorker : IDisposable
     {
         /// One frame's commands and the data they reference.
         internal sealed class Frame
@@ -107,7 +107,7 @@ namespace OniMoono.Desktop.Gl
         public IResourceWork Resources = GlResourceWork.Instance;
 
         public GlWorker(GlfwWindow context, Action<Exception> commandFailed)
-            : this("GL", MoveContext(context), () => Glfw.PInvoke.MakeContextCurrent(null!), commandFailed)
+            : this("GL", MoveContext(context), () => glfwMakeContextCurrent(0), commandFailed)
         {
         }
 
@@ -115,8 +115,8 @@ namespace OniMoono.Desktop.Gl
         /// the thread starts, and made current there.
         static Action MoveContext(GlfwWindow context)
         {
-            Glfw.PInvoke.MakeContextCurrent(null!);
-            return () => context.MakeContextCurrent();
+            glfwMakeContextCurrent(0);
+            return () => glfwMakeContextCurrent(context.Handle);
         }
 
         /// A worker whose thread runs `enter` first and `exit` last (the GL device makes its
@@ -315,10 +315,12 @@ namespace OniMoono.Desktop.Gl
             {
                 // The device thread (Metal's, on macOS): the main thread waits on its frames.
                 OniMoono.Engine.ThreadQos.Enter(OniMoono.Engine.ThreadRole.Frame);
+                OniMoono.Engine.Breadcrumbs.DeviceThreadIsThis();
                 enter();
                 while (true)
                 {
                     Frame frame;
+                    OniMoono.Engine.Breadcrumbs.Device(DeviceCrumbs.Waiting);
                     lock (gate)
                     {
                         while (submitted == null && !stopping && (HasIdleWork?.Invoke() != true || idleBlocked))
@@ -336,10 +338,12 @@ namespace OniMoono.Desktop.Gl
                     }
                     if (frame == null)
                     {
+                        OniMoono.Engine.Breadcrumbs.Device(DeviceCrumbs.Idle);
                         try { idleBlocked = IdleWork?.Invoke() == false && HasIdleWork?.Invoke() == true; }
                         catch (Exception e) { Failed(e); }
                         continue;
                     }
+                    OniMoono.Engine.Breadcrumbs.Device(DeviceCrumbs.Batch);
                     BatchStarting?.Invoke();
                     long start = GlTimings.Now;
                     busyFrom = start;

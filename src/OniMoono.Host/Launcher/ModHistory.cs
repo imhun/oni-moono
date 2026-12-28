@@ -196,18 +196,20 @@ namespace OniMoono.Host.Launcher
 
         /// `folder` (the copy about to be replaced) kept as a zip, with what the history knows of
         /// it (else its mod_info.yaml), and the oldest copies past Keep dropped. The history is
-        /// updated in `mod`; the caller writes it.
+        /// updated in `mod`; the caller writes it. Logs the mod wrote into its folder are left
+        /// out, so they don't make one version several copies that push older versions out
+        /// (a roll back carries the current ones over).
         public void KeepCurrent(InstalledMod mod, string folder)
         {
             if (!Directory.Exists(folder)) return;
-            var sha = OniMoono.Mods.ModRecords.ContentHash(folder);
+            var sha = OniMoono.Mods.ModRecords.ContentHash(folder, IsLog);
             var zip = ZipOf(mod.Key, sha);
             if (!File.Exists(zip))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
                 var temporary = zip + ".tmp";
                 File.Delete(temporary);
-                ZipFile.CreateFromDirectory(folder, temporary, CompressionLevel.Fastest, includeBaseDirectory: false);
+                Pack(folder, temporary);
                 File.Move(temporary, zip, overwrite: true);
             }
             bool known = mod.Version.Length > 0 || mod.Installed.Length > 0;
@@ -220,6 +222,54 @@ namespace OniMoono.Host.Launcher
                 MinBuild = known ? mod.MinBuild : long.TryParse(ModArchive.Field(ReadSmall(Path.Combine(folder, "mod_info.yaml")), "minimumSupportedBuild"), NumberStyles.None, CultureInfo.InvariantCulture, out var b) ? b : 0,
             };
             Rotate(mod, kept);
+        }
+
+        /// `kept` swapped in for `folder`'s copy, which is kept first (files only it has are
+        /// carried over); the kept one leaves the list with its zip. Null on success, else why not.
+        public string? SwapKept(InstalledMod mod, string folder, KeptVersion kept)
+        {
+            var zip = ZipOf(mod.Key, kept.Sha256);
+            // Off the list first: the current copy takes its place, and no other one is dropped.
+            mod.Kept.RemoveAll(k => k.Sha256 == kept.Sha256);
+            KeepCurrent(mod, folder);
+            if (Swap(folder, zip, "", carryOver: true) is { } why) return why;
+            mod.Kept.RemoveAll(k => k.Sha256 == kept.Sha256);
+            try { File.Delete(zip); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return null;
+        }
+
+        /// KEY's kept copy deleted: its zip, then its entry (kept when the zip can't be deleted).
+        /// Null, or why not.
+        public string? DeleteKept(string key, string sha256)
+        {
+            try
+            {
+                var zip = ZipOf(key, sha256);
+                if (File.Exists(zip)) File.Delete(zip);
+                ModHistory.Update(records, key, m => m.Kept.RemoveAll(k => k.Sha256 == sha256));
+                return null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return e.Message; }
+        }
+
+        /// A folder's files as a zip, but its logs.
+        static void Pack(string folder, string to)
+        {
+            using var zip = ZipFile.Open(to, ZipArchiveMode.Create);
+            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            {
+                var rel = Path.GetRelativePath(folder, file).Replace('\\', '/');
+                if (!IsLog(rel)) zip.CreateEntryFromFile(file, rel, CompressionLevel.Fastest);
+            }
+        }
+
+        /// A log a mod writes into its folder: *.log, log.txt or a file under logs/, never what the
+        /// game loads as the mod's content.
+        internal static bool IsLog(string rel)
+        {
+            var parts = rel.ToLowerInvariant().Split('/');
+            return CarriesOver(rel) && (parts[^1].EndsWith(".log", StringComparison.Ordinal) || parts[^1] == "log.txt" || parts.SkipLast(1).Contains("logs"));
         }
 
         /// A kept copy put first (once), the ones past Keep dropped with their zips.

@@ -4,7 +4,8 @@
 #   workshop-upload.sh prepare RUN DIR MASTER ITEM VISIBILITY PREVIEW
 #     DIR/item: the workshop-item artifact of RUN, a successful workshop.yml run on master,
 #     checked by ci/workshop/verify.sh and tied to RUN by its attestation; DIR/item.vdf:
-#     its VDF, with MASTER's ci/workshop/description.bbcode (MASTER: a checkout of master),
+#     its VDF, with MASTER's ci/workshop/description.bbcode (MASTER: a checkout of master)
+#     when it differs from the live item's,
 #     the change note from the releases' notes, and MASTER's ci/workshop/preview.gif when
 #     PREVIEW is true. ITEM is the published file ID, or new.
 #   workshop-upload.sh steamcmd ROOT
@@ -58,9 +59,11 @@ prepare() {
                 --changenote "$dir/changenote.bbcode" --visibility "$visibility")
     [ "$preview" != true ] || args+=(--preview "$master/ci/workshop/preview.gif")
     [ "$item" != new ] || args+=(--title "${WORKSHOP_TITLE:-Moono}")
+    # The description and title go in only when they differ from the live item's (it prints
+    # which, and adds them to the step summary); if the live text can't be read, both go in.
     python3 -I "$here/workshop-upload.py" vdf "${args[@]}" "$dir/item.vdf"
-    # The VDF up to its description, which is master's file as it is.
-    sed '/"description"/,$d' "$dir/item.vdf"
+    # The VDF up to its description (master's file as it is) or change note (printed below).
+    sed -E '/"(description|changenote)"/,$d' "$dir/item.vdf"
     echo "change note:"; cat "$dir/changenote.bbcode"
 }
 
@@ -119,8 +122,10 @@ upload() {
         status=0
         run_steamcmd "$steam" "$dir/login.txt" "$dir/check.log" 180 || status=$?
         # steamcmd can print more before the OK ("Waiting for user info...Waiting for compat in
-        # post-logon took: 0.05sOK"), and its "@ShutdownOnFailedCommand" echo is not a failure.
-        if [ $status -ne 0 ] || ! grep -qE 'Waiting for user info\.\.\..*OK' "$dir/check.log"; then
+        # post-logon took: 0.05sOK"), sometimes with the OK on the next line ("...roaming config
+        # store loaded successfully - 308 bytes." then "OK"), and its "@ShutdownOnFailedCommand"
+        # echo is not a failure.
+        if [ $status -ne 0 ] || ! grep -qzP 'Waiting for user info\.\.\.[^\n]*(\n[^\n]*)?OK' "$dir/check.log"; then
             line="$(grep -v '@ShutdownOnFailedCommand' "$dir/check.log" | grep -m1 -iE 'FAILED|Invalid Password|Login Failure|License expired|password:|cached credentials not found|Steam Guard|confirm the login' || true)"
             [ $status -ne 124 ] || line="no sign-in within 3 minutes"
             fail "The cached Steam session in STEAM_CONFIG_VDF has expired or was revoked (steamcmd: ${line:-exit $status}). $REPRIME."

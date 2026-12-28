@@ -74,7 +74,7 @@ namespace OniMoono.Tests
             new(@"\[engine\\?\] game tweak ([a-z0-9][a-z0-9-]*)"),
         ];
 
-        static readonly string[] Modes = ["exact", "all", "none"];
+        static readonly string[] Modes = ["exact", "performance", "all", "none"];
 
         [Fact]
         public void SpecsNameRowsTheCatalogHas()
@@ -256,6 +256,8 @@ namespace OniMoono.Tests
         /// What a row says while the row it requires is off, and its tooltip then and once that
         /// row is on (Smooth camera margin's: its details, then its launch option).
         static string NeedsTip(Func<string, string> strings) => string.Format(Ui(strings)("NEEDS_ROW_TIP"), RowText(strings, GameTweakNames.AsyncCameraRow, "TITLE"));
+        static string FastChoice(Func<string, string> strings) =>
+            strings(TweakStrings.ChoiceKey(GameTweakNames.Rows.First(r => r.Id == GameTweakNames.GcRow), OniMoono.Host.GcMode.Fast));
         static string MarginTip(Func<string, string> strings) => RowText(strings, GameTweakNames.SmoothCameraMarginRow, "DETAIL") + "\n"
             + string.Format(Ui(strings)("LAUNCH_OPTION_LINE"), GameTweakNames.Rows.First(r => r.Id == GameTweakNames.SmoothCameraMarginRow).LaunchOption);
 
@@ -269,12 +271,16 @@ namespace OniMoono.Tests
             ("moono-tweaks-search-zh.yaml", "没有与搜索匹配的调整项。", s => Ui(s)("NO_MATCHES")),
             ("moono-tweaks-unavailable.yaml", "NOT AVAILABLE", s => Ui(s)("NOT_AVAILABLE")),
             ("smooth-camera-unreviewed.yaml", "NOT AVAILABLE", s => Ui(s)("NOT_AVAILABLE")),
+            ("moono-tweaks-row.yaml", "~Changed from the default.", s => Ui(s)("CHANGED_TIP")),
             ("moono-tweaks-requires.yaml", "NEEDS SMOOTH CAMERA",
                 s => string.Format(Ui(s)("NEEDS_ROW"), RowText(s, GameTweakNames.AsyncCameraRow, "TITLE").ToUpperInvariant())),
             ("moono-tweaks-requires.yaml", "Needs Smooth camera.", NeedsTip),
             ("moono-tweaks-requires.yaml", "~Needs Smooth camera.", NeedsTip),
             ("moono-tweaks-requires.yaml", @"/^Needs Smooth camera\.\n\n\S[\s\S]*--smooth-camera-margin/", s => NeedsTip(s) + "\n\n" + MarginTip(s)),
             ("moono-tweaks-requires.yaml", "/^(?!Needs)/", MarginTip),
+            ("moono-tweaks-gc-pinning.yaml", "NEEDS GARBAGE COLLECTION: FAST",
+                s => string.Format(Ui(s)("NEEDS_CHOICE"), RowText(s, GameTweakNames.GcRow, "TITLE").ToUpperInvariant(), FastChoice(s).ToUpperInvariant())),
+            ("moono-tweaks-gc-pinning.yaml", "Needs Garbage collection set to fast.", s => string.Format(Ui(s)("NEEDS_CHOICE_TIP"), RowText(s, GameTweakNames.GcRow, "TITLE"), FastChoice(s))),
             ("smooth-camera-missing.yaml", "NOT AVAILABLE", s => Ui(s)("NOT_AVAILABLE")),
             ("moono-tweaks-unavailable.yaml", "Not available on this game version.", s => Ui(s)("NOT_AVAILABLE_TIP")),
             ("moono-tweaks-unavailable.yaml", "~Not available on this game version.", s => Ui(s)("NOT_AVAILABLE_TIP")),
@@ -410,6 +416,7 @@ namespace OniMoono.Tests
             @"/^Moono (\d{4}\.\d\d\.\d\d\.\d\d|[0-9a-f]{1,9})$/", // the header's version (UpdateCheck.VersionLabel)
             "~made-up newer release", // a release's notes in the GitHub update dialog (fixtures/github-releases.json)
             "~2026.11.22.02", // a release title in the "Updated" badge's notes (fixtures/update-notes.json)
+            "●", // the mark of a changed row, no words
             "OK", "好的", // the game's own OK (UI.CONFIRMDIALOG.OK), on the loader's error dialog
             "模组", // the game's main menu button, in Chinese
             "~player/OniMoono is missing.</noparse>", "~Version 2026.11.10.01 has no linux-x64 player.</noparse>", "~player/OniMoono.dll is missing or empty.</noparse>", "~Sharing violation on path", // the loader's error details, in English

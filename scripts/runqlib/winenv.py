@@ -8,14 +8,16 @@ holds the Windows slot also gets:
 
 - its own folders: %TEMP%\\oni-runq\\<id>\\stage (ONI_WIN_STAGE: run-windows.sh stages the host
   there) and %TEMP%\\oni-runq\\<id>\\home (ONI_RUN_HOME, unless the caller names its own);
-- ONI_WIN_MONITOR=2 (win_monitor), whatever the caller set: test windows never go on monitor 1;
-- a run home whose game settings have every volume at 0 (mute_prefs).
+- ONI_WIN_MONITOR=2 (win_monitor), whatever the caller set: test windows never go on monitor 1,
+  unless the job was submitted with --monitor N for a run the user allowed there (job_monitor);
+- a run home whose game settings have every volume at 0 (mute_prefs), in the game data folder
+  the run home's launcher records (data_folder).
 
 The Windows backend lists game processes (read-only), and kills or boosts only a job's games:
 those whose command line contains its run home, and those recorded for it, by pid and start time.
 It never acts by process name, never focuses a window and never moves the pointer. FakeWindows stands in for it in tests."""
 
-import json, os, re, subprocess
+import json, os, re, subprocess, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PS1 = os.path.join(HERE, 'win-games.ps1')
@@ -71,6 +73,11 @@ def job_match(job_id):
     return f'\\oni-runq\\{job_id}\\'
 
 
+def job_monitor(job, cfg):
+    """The monitor a Windows job's games must be on: its --monitor, else win_monitor."""
+    return int(job.get('monitor') or cfg['win_monitor'])
+
+
 def job_env(base, job, grant, cfg, win_temp=None):
     """The job's environment: BASE (the caller's, filtered) plus what runq sets."""
     env = dict(base)
@@ -100,7 +107,7 @@ def job_env(base, job, grant, cfg, win_temp=None):
         _, stage, home = job_paths(win_temp, job['id'])
         env['ONI_WIN_STAGE'] = stage
         env.setdefault('ONI_RUN_HOME', home)
-        env['ONI_WIN_MONITOR'] = str(cfg['win_monitor'])
+        env['ONI_WIN_MONITOR'] = str(job_monitor(job, cfg))
         names += ['ONI_RUN_HOME', 'ONI_WIN_STAGE', 'ONI_WIN_MONITOR']
     env['WSLENV'] = wslenv_add(env.get('WSLENV'), names)
     for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'):
@@ -126,10 +133,38 @@ def wsl_path(win_path):
     return f'/mnt/{match.group(1).lower()}/' + match.group(2).replace('\\', '/')
 
 
+def data_folder(home):
+    """The game data folder of the run home HOME (a WSL path) as a WSL path: the one its launcher
+    records in AppData\\Local\\oni-moono\\data-folder.json (docs/LAUNCHER.md, "The game data
+    folder"), else the default, Documents\\Klei\\OxygenNotIncluded. None when the record can't be
+    read or names a folder that isn't there: nothing is written then, so neither a default nor a
+    missing folder gets game data of its own (a merge or a "missing" start to test)."""
+    default = os.path.join(home, 'Documents', 'Klei', 'OxygenNotIncluded')
+    record = os.path.join(home, 'AppData', 'Local', 'oni-moono', 'data-folder.json')
+    try:
+        with open(record, encoding='utf-8-sig') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError):
+        return None
+    folder = data.get('folder') if isinstance(data, dict) else None
+    if not folder:
+        return default
+    try:
+        path = wsl_path(folder)
+    except ValueError:
+        return None
+    return path if os.path.isdir(path) else None
+
+
 def mute_prefs(home):
-    """Every volume at 0 in the run home HOME's game settings (a WSL path), creating them when
-    there are none. The other settings stay as they are."""
-    folder = os.path.join(home, 'Documents', 'Klei', 'OxygenNotIncluded')
+    """Every volume at 0 in the run home HOME's game settings (a WSL path), in its game data
+    folder (data_folder), creating them when there are none; nothing when that folder isn't
+    known. The other settings stay as they are."""
+    folder = data_folder(home)
+    if folder is None:
+        return
     path = os.path.join(folder, 'kplayerprefs.yaml')
     os.makedirs(folder, exist_ok=True)
     try:
@@ -272,8 +307,9 @@ def executable(cmdline):
 
 
 def user_game(g, attributed=()):
-    """The user's own game: a game run from a Steam library (steamapps) or from Moono's install
-    (%LOCALAPPDATA%\\oni-moono: setup's player, the versioned install), with no test's run home. Tests never run from a Steam library (their
+    """The user's own game: a game run from a Steam library (steamapps), from Moono's install
+    (%LOCALAPPDATA%\\oni-moono: setup's player, the versioned install) or from their Downloads (a
+    test build given to them to play), with no test's run home. Tests never run from there (their
     copies and stages live elsewhere), and Steam's RunningAppID alone says nothing: a test game
     can set it, and it outlives the game."""
     cmd = g.get('cmdline', '')
@@ -281,12 +317,31 @@ def user_game(g, attributed=()):
     lower = cmd.lower()
     if '\\oni-runq\\' in lower or '--run-home' in lower or '\\oni-brutal\\' in lower:
         return False
-    return ('\\steamapps\\' in exe or '\\appdata\\local\\oni-moono\\' in exe) and g.get('pid') not in attributed
+    return any(folder in exe for folder in ('\\steamapps\\', '\\appdata\\local\\oni-moono\\', '\\downloads\\')) and g.get('pid') not in attributed
 
 
-def user_playing(games, attributed=()):
-    """The user is in ONI: a game of theirs runs (user_game)."""
-    return any(user_game(g, attributed) for g in games)
+# How long a player without the game's libraries is taken for a game that is starting.
+LAUNCHER_AGE = 60
+
+
+def in_launcher(g, games, now):
+    """A process of our player with no game in it: the Moono launcher's window, or the install's
+    entry point waiting for it. One with players under it is what they are (Play starts the game
+    as a child); the last one is the launcher when the game's sound and simulation libraries
+    aren't loaded a minute after its start. Anything win-games.ps1 couldn't read counts as a game."""
+    if g.get('unread') != 0:
+        return False
+    children = [c for c in games if c.get('parent') == g.get('pid') and c is not g and '--crash-watch' not in c.get('cmdline', '')]
+    if children:
+        return all(in_launcher(c, games, now) for c in children)
+    return g.get('loaded') is False and bool(g.get('created')) and now - g['created'] >= LAUNCHER_AGE
+
+
+def user_playing(games, attributed=(), now=None):
+    """The user is in ONI: a game of theirs runs (user_game), not just Moono's launcher or a
+    crash watcher."""
+    now = time.time() if now is None else now
+    return any(user_game(g, attributed) and '--crash-watch' not in g.get('cmdline', '') and not in_launcher(g, games, now) for g in games)
 
 
 STEAM_LOG = '/mnt/c/Program Files (x86)/Steam/logs/gameprocess_log.txt'

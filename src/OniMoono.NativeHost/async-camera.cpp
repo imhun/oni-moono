@@ -84,20 +84,56 @@ static std::mutex viewLock;
 // one for the display thread, as it is for a person at the keyboard: a test run never takes the
 // focus, and the display would otherwise let the keys go at each refresh.
 static std::atomic<bool> testFront;
+// The test hooks' ONI_TEST_CAMERA_POINTER (camera_test_pointer): the pointer and its buttons as
+// the launcher's window took them from its messages, in place of the system's (GetCursorPos,
+// GetAsyncKeyState). A test run posts its drags to that window and never moves the real pointer,
+// so the display would otherwise follow a posted drag only through the game's frames.
+static std::atomic<bool> testPointer;
+static std::atomic<float> testPointerU, testPointerV;
+static std::atomic<int> testButtons;
 #else
-static constexpr bool testFront = false;
+static constexpr bool testFront = false, testPointer = false;
 #endif
+// A pointer button (a virtual key: VK_LBUTTON, VK_RBUTTON, VK_MBUTTON) held now.
+static bool buttonHeld(int button)
+{
+#ifndef MOONO_NO_TEST_HOOKS
+    if (testPointer)
+        return (testButtons & (button == VK_LBUTTON ? 1 : button == VK_RBUTTON ? 2 : button == VK_MBUTTON ? 4 : 0)) != 0;
+#endif
+    return (GetAsyncKeyState(button) & 0x8000) != 0;
+}
+// The pointer in `window`'s client area, and that area's size.
+static bool pointerIn(HWND window, POINT *point, RECT *bounds)
+{
+    if (!GetClientRect(window, bounds) || !bounds->right || !bounds->bottom) return false;
+#ifndef MOONO_NO_TEST_HOOKS
+    if (testPointer)
+    {
+        *point = {LONG(std::lround(testPointerU * bounds->right)), LONG(std::lround(testPointerV * bounds->bottom))};
+        return true;
+    }
+#endif
+    return GetCursorPos(point) && ScreenToClient(window, point);
+}
 static View displayed{};
-static double seconds()
+// Pan buttons going down whose grip is being steered (camera_grip): until each is, every picture
+// drawn holds the view `displayed` gave them. Under viewLock.
+static int gripHolds;
+static double qpcFrequency()
 {
     static const double frequency = [] {
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);
         return double(f.QuadPart);
     }();
+    return frequency;
+}
+static double seconds()
+{
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
-    return t.QuadPart / frequency;
+    return t.QuadPart / qpcFrequency();
 }
 struct Camera
 {
@@ -177,7 +213,8 @@ struct Camera
     Frame frame{};
     Pose current{};
     int heldButton{};
-    bool dirty{}, first = true, active{};
+    bool dirty{}, first = true;
+    CameraWait wait = CAMERA_WAIT_FRAME; // display thread only
     // Handovers so far: camera_steer's frame is the one shown (the sandbox's launcher counts them).
     unsigned handovers{};
     // Diagnostics (camera_stats), under gpu: pictures presented, those whose pose moved, and
@@ -196,6 +233,18 @@ struct Camera
     // the full-screen window flips without DWM's composition (an overlay plane).
     ComPtr<IDXGISwapChainMedia> media;
     bool mediaQueried{};
+    // The last statistics read said the picture flipped onto the screen without DWM's
+    // composition (an overlay plane, or independent flip): the pictures then go at sync interval
+    // 0, where a newer picture replaces one still queued (IDXGISwapChain::Present; without
+    // DXGI_PRESENT_ALLOW_TEARING it never tears). At sync interval 1 a picture that missed its
+    // refresh stayed queued and each one after it waited behind the one before: 97 % of the
+    // pictures of a 60 fps run reached the screen two refreshes after their Present. And a
+    // refresh in every 69 (each 1.15 s at 59.87 Hz) got no new picture: a 59 fps beat from
+    // outside Moono on the test machine, which the game presenting its own frames at interval 1
+    // has as well (camera off, in the sandbox or out of it) and interval 0 does not. Near 60 fps
+    // the refreshes that showed a picture again while moving went from 1.6 to 2.0 % to 0.2 to
+    // 0.5 %. Composed by DWM, interval 1 as before.
+    bool flipped{};
     long long modes[4]{};
     // Moved pictures that came a refresh or more late (CPU interval over 1.5 periods), and of
     // them those presented within 50 ms after a handover (the game's frame on the GPU).
@@ -221,8 +270,13 @@ struct Camera
     // (camera_glide_steer); 0: none yet.
     Pose drawn{};
     double drawnFor = 0;
+    // drawnFor for the launcher's key events (camera_drawn_for), read without the lock.
+    std::atomic<double> drawnForShared{0};
     unsigned char movedById[64]{};
     UINT statsPresent{}, statsRefresh{};
+    // The display's refresh period from its statistics (camera_clock_sync).
+    CameraRefreshClock clock{};
+    double refreshPeriod(int hz) const { return camera_clock_period(&clock, 1.0 / std::clamp(hz, 24, 1000)); }
 
     ~Camera()
     {
@@ -293,10 +347,28 @@ struct Camera
         return true;
     }
     // AcquireSync and ReleaseSync can enter the immediate context/driver themselves.
-    // Keep the entire ownership transfer mutually exclusive with Draw and Present.
+    // Keep the entire ownership transfer mutually exclusive with Draw and Present. The wait for
+    // the game's release of key 1 took up to 50 ms at 50 to 60 fps (the trace's K lines), so
+    // AcquireSync tries without waiting under the lock, which is let go between tries. A try with
+    // a zero timeout still waits, though: timed, the first try took the whole wait every time, 5
+    // to 14 ms over 100 times in a 60 fps run, a draw behind it. After an event query on this
+    // device had signaled, the try took none, so it waits for this device's own queued work.
+    // Waiting outside the lock (the device's ID3D11Multithread lock on) or for the query first
+    // changed nothing on the screen: whole-GPU stalls of 50 to 65 ms held the draws inside
+    // Direct3D as well, and the runs' jank followed how many refreshes the pictures queued.
     HRESULT handover(ID3D11Texture2D *shared, IDXGIKeyedMutex *key, DWORD timeout, const Frame &next)
     {
-        std::lock_guard lock(gpu);
+        double asked = seconds();
+        std::unique_lock lock(gpu);
+        HRESULT hr;
+        while ((hr = key->AcquireSync(1, 0)) == static_cast<HRESULT>(WAIT_TIMEOUT) && (seconds() - asked) * 1000 < timeout)
+        {
+            lock.unlock();
+            pauseForPicture();
+            lock.lock();
+        }
+        if (hr != S_OK)
+            return hr;
         double locked = seconds();
         struct Held
         {
@@ -319,12 +391,28 @@ struct Camera
         }
         lastHandover = now;
         movedSinceHandover = 0;
-        HRESULT hr = key->AcquireSync(1, timeout);
-        if (hr != S_OK)
-            return hr;
         bool copied = publish(shared, next);
         hr = key->ReleaseSync(0);
+        CAMERA_TRACE(0, "K %.6f %.3f %.3f\n", asked, (locked - asked) * 1000, (seconds() - locked) * 1000);
         return FAILED(hr) || copied ? hr : E_FAIL;
+    }
+    // Half a millisecond between handover's tries (a high-resolution timer of the thread's own:
+    // Sleep's ticks can be 15.6 ms). The trace's K line: when the handover asked, how long it
+    // waited for the game's picture and how long it held the lock after, in ms.
+    static void pauseForPicture()
+    {
+        struct Timer
+        {
+            HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            ~Timer() { if (h) CloseHandle(h); }
+        };
+        thread_local Timer timer;
+        LARGE_INTEGER due;
+        due.QuadPart = -5000; // 0.5 ms, relative, in 100 ns units
+        if (timer.h && SetWaitableTimer(timer.h, &due, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(timer.h, 50);
+        else
+            Sleep(1);
     }
     bool publish(ID3D11Texture2D *shared, const Frame &next)
     {
@@ -470,18 +558,47 @@ struct Camera
         {
             glide.duration = 0;
             drawnFor = 0;
+            drawnForShared = 0;
             return;
         }
+        camera_motion_limits(&motion, next.path.left, next.path.bottom, next.path.width, next.path.height, next.path.aspect);
+        CameraGlide kept = glide;
         int handover = camera_glide_tracks_path(&glide, frame.dragButton, next.dragButton);
+        if (handover == CAMERA_HANDOVER_GRIP) camera_glide_grip_zoom(&glide, kept, drawn, drawnFor, next.height, &next.path);
         if (handover == CAMERA_HANDOVER_GRIP || (handover == CAMERA_HANDOVER_FROM_DRAWN && !(drawnFor > 0))) return;
         bool moving = now < frame.path.start + frame.path.duration || now < next.path.start + next.path.duration;
-        // A drag's end: from the picture drawn last, still on the screen until the next one.
-        bool fromDrawn = handover == CAMERA_HANDOVER_FROM_DRAWN;
-        double at = fromDrawn ? std::max(drawnFor, now) : now;
-        Pose was = fromDrawn ? drawn : camera_glided(&glide, frame.path.at(now), now), is = next.path.at(at);
-        double jump = camera_motion_jump(was.x, was.y, is.x, is.y, is.size, next.height);
-        if (camera_glide_start(&glide, was, is, jump, &next.path, at)) camera_motion_glide(&motion, jump, moving);
-        else camera_motion_snap(&motion, jump, moving);
+        const Pose *released = handover == CAMERA_HANDOVER_FROM_DRAWN ? &drawn : nullptr;
+        double jump;
+        int glided = camera_glide_handover(&glide, &frame.path, &next.path, released, drawnFor, next.height, now, &jump);
+        if (glided) camera_motion_glide(&motion, jump, moving, next.path.flight != 0);
+        else camera_motion_snap(&motion, jump, moving, next.path.flight != 0);
+        if (glided) traceHandover(next, handover, now, jump);
+    }
+
+    // The trace's X line (async_camera_metrics.h): a handover that glided, with both paths, so a
+    // game frame landing away from the view shown can be told apart from where it went on.
+    void traceHandover(const Frame &next, int handover, double now, double jump)
+    {
+#ifndef MOONO_NO_TEST_HOOKS
+        if (!camera_trace(0)) return;
+        double at = std::max(now, drawnFor);
+        auto path = [](const CameraTrajectory &p, char *out, size_t n)
+        {
+            snprintf(out, n, "%.6f %.4f %.5f %.5f %.5f %.5f %.5f %.4f %.4f %.0f %.0f %.1f %.0f",
+                     p.start, p.frameTime, p.smoothDt, p.from.x, p.from.y, p.from.size, p.panX, p.panY,
+                     p.duration, p.driveX, p.driveY, p.driveFrames, p.flight);
+        };
+        char last[256], incoming[256];
+        path(frame.path, last, sizeof last);
+        path(next.path, incoming, sizeof incoming);
+        Pose lastAtStart = frame.path.at(next.path.start), lastAt = frame.path.at(at), nextAt = next.path.at(at);
+        CAMERA_TRACE(0, "X %.6f %.6f %d %.3f %d %d | %.5f %.5f %.5f | %.5f %.5f %.5f | %.5f %.5f %.5f | %s | %s\n",
+                     now, drawnFor, handover, jump, frame.dragButton, next.dragButton,
+                     lastAtStart.x, lastAtStart.y, lastAtStart.size, lastAt.x, lastAt.y, lastAt.size,
+                     nextAt.x, nextAt.y, nextAt.size, last, incoming);
+#else
+        (void)next; (void)handover; (void)now; (void)jump;
+#endif
     }
 
     // DXGI's count of the refreshes the moved pictures took (GetFrameStatistics: the latest
@@ -498,6 +615,9 @@ struct Camera
         if (media && SUCCEEDED(media->GetFrameStatisticsMedia(&mediaStats)))
         {
             if (mediaStats.PresentCount > statsPresent && unsigned(mediaStats.CompositionMode) < 4) modes[mediaStats.CompositionMode]++;
+            if (mediaStats.PresentCount > statsPresent)
+                flipped = mediaStats.CompositionMode == DXGI_FRAME_PRESENTATION_MODE_OVERLAY ||
+                          mediaStats.CompositionMode == DXGI_FRAME_PRESENTATION_MODE_NONE;
             stats = {mediaStats.PresentCount, mediaStats.PresentRefreshCount, mediaStats.SyncRefreshCount, mediaStats.SyncQPCTime, mediaStats.SyncGPUTime};
         }
         else if (FAILED(chain->GetFrameStatistics(&stats)))
@@ -506,6 +626,9 @@ struct Camera
             return;
         }
         if (stats.PresentCount <= statsPresent) return;
+        camera_motion_trace_refresh(stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount, double(stats.SyncQPCTime.QuadPart) / qpcFrequency());
+        if (stats.SyncQPCTime.QuadPart > 0)
+            camera_clock_sync(&clock, double(stats.SyncQPCTime.QuadPart) / qpcFrequency(), 1.0 / std::clamp(frame.hz, 24, 1000));
         if (statsPresent && stats.PresentCount - statsPresent < 64 && stats.PresentRefreshCount > statsRefresh)
         {
             dxgiPresents += stats.PresentCount - statsPresent;
@@ -935,14 +1058,16 @@ struct Camera
         if (first)
             return true;
         double now = seconds();
-        const double period = 1.0 / std::clamp(frame.hz, 24, 1000);
+        const double period = refreshPeriod(frame.hz);
         double tick = now;
         if (lastDisplayTick && now - lastDisplayTick < 4 * period)
         {
             // DXGI tells us when a slot is free. CPU wake-up time within that slot
             // varies with the game frame's GPU work. Advance motion by refreshes;
             // slowly correct phase for fractional-Hz and variable-refresh displays.
-            double slots = std::max(0., std::round((now - lastDisplayTick) / period));
+            // A picture takes a refresh of its own (camera_tick): one presented less than half
+            // a refresh after the last shows after it, not for the same refresh.
+            double slots = std::max(1., std::round((now - lastDisplayTick) / period));
             double nominal = lastDisplayTick + slots * period;
             tick = std::max(lastDisplayTick, nominal + std::clamp(now - nominal, -.5 * period, .5 * period) / 32);
         }
@@ -953,11 +1078,12 @@ struct Camera
         if (!foreground && !frame.keysWithoutFocus) camera_law_release(&frame.path, now, camera_law_epsilon(frame.camera.size, frame.height));
         Pose next = camera_glided(&glide, frame.path.at(tick + period), tick + period);
         const float aspect = frame.aspect();
-        bool drag = foreground && frame.dragButton && (GetAsyncKeyState(frame.dragButton) & 0x8000);
+        // A test run's posted pointer counts as the user's at the window (testPointer).
+        bool pointerFront = foreground || testPointer;
+        bool drag = pointerFront && frame.dragButton && buttonHeld(frame.dragButton);
         POINT point{};
         RECT bounds{};
-        bool cursor = foreground && (drag || frame.hasPointer) && GetCursorPos(&point) && ScreenToClient(window, &point) &&
-            GetClientRect(window, &bounds) && bounds.right && bounds.bottom;
+        bool cursor = pointerFront && (drag || frame.hasPointer) && pointerIn(window, &point, &bounds);
         POINT delta{};
         if (cursor && frame.hasPointer)
             delta = {(LONG)std::lround(float(point.x) * frame.width / bounds.right - frame.mouseX),
@@ -972,14 +1098,27 @@ struct Camera
         if (drag) heldButton = frame.dragButton;
         if (heldButton && !drag)
         {
-            if (foreground && !(GetAsyncKeyState(heldButton) & 0x8000))
+            if (pointerFront && !buttonHeld(heldButton))
                 next = current;
             else
                 heldButton = 0;
         }
-        drawn = next;
-        drawnFor = tick + period;
-        active = now < frame.path.start + frame.path.duration || (foreground && frame.hasPointer) || drag;
+        {
+            // `displayed` is the picture drawn last, even before its present: a pan button's grip
+            // read from it (camera_grip) is where the view is held from, and a picture drawn past
+            // it would step back once the grip's steer came.
+            std::lock_guard view(viewLock);
+            next = camera_grip_hold(gripHolds, drawnFor, displayed.generation == frame.generation, drawn, next);
+            drawn = next;
+            drawnFor = tick + period;
+            drawnForShared.store(drawnFor, std::memory_order_relaxed);
+            displayed = {frame.generation,   next.x - next.size * aspect,
+                         next.y - next.size, 2 * next.size * aspect,
+                         2 * next.size,
+                         frame.camera.x - frame.camera.size * aspect, frame.camera.y - frame.camera.size,
+                         2 * frame.camera.size * aspect, 2 * frame.camera.size};
+        }
+        wait = camera_wait(&frame.path, &glide, now, drag, pointerFront && frame.hasPointer);
         if (!dirty && delta.x == pointerDelta.x && delta.y == pointerDelta.y &&
             next.x == current.x && next.y == current.y && next.size == current.size)
             return true;
@@ -1037,13 +1176,13 @@ struct Camera
         context->PSSetShaderResources(6, 4, edges);
         context->PSSetSamplers(1, 1, repeatSampler.GetAddressOf());
         context->Draw(3, 0);
-        // One camera picture per available refresh. Interval zero can replace a pending
-        // picture even when the FPS counter reports a successful Present for both.
-        HRESULT presented = chain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+        // One camera picture per available refresh, drawn just after a refresh (the latency
+        // waitable, afterRefresh). On an overlay plane at sync interval 0 (flipped): see there.
+        HRESULT presented = chain->Present(flipped ? 0 : 1, DXGI_PRESENT_DO_NOT_WAIT);
         if (presented == DXGI_ERROR_WAS_STILL_DRAWING)
         {
             dirty = true;
-            active = true;
+            wait = CAMERA_WAIT_REFRESH;
             return true;
         }
         if (FAILED(presented))
@@ -1082,19 +1221,28 @@ struct Camera
         camera_motion_picture(&motion, shown, movedPicture, period);
         camera_motion_path(&motion, movedPicture, tick + period, next.x, next.y, next.size, frame.height);
         UINT id = 0;
-        if (SUCCEEDED(chain->GetLastPresentCount(&id))) movedById[id % 64] = movedPicture;
+        if (SUCCEEDED(chain->GetLastPresentCount(&id)))
+        {
+            movedById[id % 64] = movedPicture;
+            camera_motion_trace_present(id);
+        }
         readFrameStatistics();
         lastDisplayTick = tick;
         pointerDelta = delta;
         dirty = false;
         current = next;
-        std::lock_guard view(viewLock);
-        displayed = {frame.generation,   next.x - next.size * aspect,
-                     next.y - next.size, 2 * next.size * aspect,
-                     2 * next.size,
-                     frame.camera.x - frame.camera.size * aspect, frame.camera.y - frame.camera.size,
-                     2 * frame.camera.size * aspect, 2 * frame.camera.size};
         return true;
+    }
+    // Just after the display's next refresh after `now` (under gpu), from the measured period and
+    // the last refresh DXGI's statistics gave; 0 without them. With no picture queued the latency
+    // waitable no longer wakes the thread at a refresh, and pictures timed by the period alone
+    // drifted through it, a picture drawn late in a refresh missing the next one. Drawn this soon
+    // after a refresh, a picture has the whole refresh to reach the screen.
+    double afterRefresh(double now) const
+    {
+        if (!(clock.period > 0) || !(clock.last > 0) || now - clock.last > 1 || now < clock.last)
+            return 0;
+        return clock.last + std::ceil((now - clock.last) / clock.period) * clock.period + .0007;
     }
     void run()
     {
@@ -1117,15 +1265,16 @@ struct Camera
             }
         } revert{task};
         HANDLE idle[] = {stop, wake};
-        HANDLE paced[] = {stop, timer};
+        HANDLE paced[] = {stop, timer, wake};
         HANDLE scanout[] = {stop, latencyWaitable};
         double due = 0;
         for (;;)
         {
-            if (!active)
+            if (wait == CAMERA_WAIT_FRAME)
             {
-                if (WaitForMultipleObjects(2, idle, FALSE, INFINITE) == WAIT_OBJECT_0)
-                    return;
+                DWORD result = WaitForMultipleObjects(2, idle, FALSE, INFINITE);
+                if (result == WAIT_OBJECT_0) return;
+                if (result == WAIT_FAILED) { failed = true; return; }
                 due = 0;
             }
             if (queued)
@@ -1149,8 +1298,12 @@ struct Camera
                     failed = true;
                     return;
                 }
-                if (WaitForMultipleObjects(2, paced, FALSE, INFINITE) == WAIT_OBJECT_0)
-                    return;
+                // At rest a handover needn't wait behind the pointer poll: another
+                // frame could replace it by then. DXGI has already freed the slot.
+                DWORD result = WaitForMultipleObjects(wait == CAMERA_POLL_POINTER ? 3 : 2, paced, FALSE, INFINITE);
+                if (result == WAIT_OBJECT_0) return;
+                if (result == WAIT_FAILED) { failed = true; return; }
+                if (result == WAIT_OBJECT_0 + 2) due = 0;
             }
             else if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0)
                 return;
@@ -1159,12 +1312,18 @@ struct Camera
                 failed = true;
                 return;
             }
-            int hz;
+            double period, next;
+            double now = seconds();
             {
                 std::lock_guard lock(gpu);
-                hz = frame.hz;
+                period = refreshPeriod(frame.hz);
+                next = afterRefresh(now);
             }
-            double period = 1.0 / std::clamp(hz, 24, 1000), now = seconds();
+            if (next > 0)
+            {
+                due = next;
+                continue;
+            }
             if (due == 0 || now - due > period * 4)
                 due = now;
             due += period;
@@ -1202,6 +1361,7 @@ ENTRY Camera *camera_start(HWND h, ID3D11Device *d, IDXGISwapChain *sc, int fram
 // the process registered first stays theirs (one target per device and process), and one taken
 // over later is noticed (camera_input_registrations) and left to them.
 ENTRY int camera_steer(Camera *c, unsigned handovers, const Frame *steered, double eventTime);
+ENTRY void camera_grip(int hold, View *out);
 namespace input
 {
 std::mutex lock;
@@ -1232,6 +1392,7 @@ SteerFrame steerFrame(const Frame &f)
     s.width = f.width;
     s.height = f.height;
     s.renderHeight = f.renderHeight;
+    s.generation = f.generation;
     s.dragButton = f.dragButton;
     s.releaseSequence = f.releaseSequence;
     s.anchorX = f.anchorX;
@@ -1263,7 +1424,7 @@ void steerAttached(double time);
 SteerArea shownView()
 {
     std::lock_guard view(viewLock);
-    return {displayed.left, displayed.bottom, displayed.width, displayed.height};
+    return {displayed.left, displayed.bottom, displayed.width, displayed.height, displayed.generation};
 }
 
 void pointerAt(bool centered = false)
@@ -1285,9 +1446,7 @@ void releaseAll(double time)
     while (state.heldKeyCount > 0)
     {
         int key = state.heldKeys[state.heldKeyCount - 1];
-        int unity = 0;
-        for (int i = 0; i < 512; i++) if (glfwByScan[i] == key) { unity = unityByScan[i]; break; }
-        if (camera_input_key(&state, key, unity, 0, time)) steerAttached(time);
+        if (camera_input_key(&state, key, 0, 0, time)) steerAttached(time);
     }
     for (int b = 0; b < 8; b++)
         if (state.heldButtons & (1 << b) && camera_input_button(&state, b, 0, time, shownView())) steerAttached(time);
@@ -1333,7 +1492,14 @@ void rawEvent(const RAWINPUT *in, double time, bool front, bool test)
         pointerAt(test);
         for (int b = 0; b < 5; b++)
         {
-            if (front && (m.downs & (1 << b)) && camera_input_button(&state, b, 1, time, shownView())) steerAttached(time);
+            if (front && (m.downs & (1 << b)))
+            {
+                // The view holds where the grip is read until its steer is in (camera_grip).
+                View grip{};
+                camera_grip(1, &grip);
+                if (camera_input_button(&state, b, 1, time, {grip.left, grip.bottom, grip.width, grip.height, grip.generation})) steerAttached(time);
+                camera_grip(0, nullptr);
+            }
             if ((m.ups & (1 << b)) && camera_input_button(&state, b, 0, time, shownView())) steerAttached(time);
         }
         if (front && m.wheel != 0 && camera_input_scroll(&state, m.wheel, time)) steerAttached(time);
@@ -1442,6 +1608,12 @@ ENTRY int camera_input_start(HWND game, const int *glfwByScan, const int *unityB
     }
     return input::started == 1;
 }
+// Unity's KeyCode for each scancode again: the keyboard layout changed (CameraInput).
+ENTRY void camera_input_layout(const int *unityByScan)
+{
+    std::lock_guard l(input::lock);
+    memcpy(input::unityByScan, unityByScan, sizeof input::unityByScan);
+}
 ENTRY const char *camera_input_why() { return input::why; }
 // Steer `c` (null: none) from here on; its next frames count the events from now.
 ENTRY void camera_input_attach(Camera *c)
@@ -1475,6 +1647,12 @@ ENTRY int camera_input_took(int kind, int code, int action, double now, double *
     std::lock_guard l(input::lock);
     return camera_input_match(&input::state, kind, code, action, now, time);
 }
+ENTRY int camera_input_took_grab(int button, int action, double now, CameraGrab *grab)
+{
+    std::lock_guard l(input::lock);
+    return camera_input_match_grab(&input::state, button, action, now, grab);
+}
+
 // The last event the game took (Frame.inputSequence), mod 65536.
 ENTRY int camera_input_taken()
 {
@@ -1597,6 +1775,16 @@ ENTRY void camera_input_test_play(double seconds)
 {
     std::thread(input::testPlay, seconds).detach();
 }
+// The pointer the launcher's window took from its messages, at (u, v) of its client area (0 to
+// 1 from the top left), with the GLFW buttons in `buttons` held (bit 0 left, 1 right, 2 middle):
+// the display reads it in place of the system's pointer from now on (testPointer).
+ENTRY void camera_test_pointer(float u, float v, int buttons)
+{
+    testPointerU = u;
+    testPointerV = v;
+    testButtons = buttons;
+    testPointer = true;
+}
 // The test source's next event for the game's window: 1 and the event, else 0.
 ENTRY int camera_input_test_window(int *kind, int *code, int *action, double *value)
 {
@@ -1647,7 +1835,10 @@ ENTRY int camera_steer(Camera *c, unsigned handovers, const Frame *steered, doub
     c->frame.path = steered->path;
     c->frame.keysWithoutFocus = steered->keysWithoutFocus;
     // A pan button the frame did not take: its grip, and a release's end of the hold.
-    bool glide = camera_glide_tracks_path(&c->glide, c->frame.dragButton, steered->dragButton);
+    CameraGlide kept = c->glide;
+    int handover = camera_glide_tracks_path(&c->glide, c->frame.dragButton, steered->dragButton);
+    bool glide = handover != CAMERA_HANDOVER_GRIP;
+    if (!glide) camera_glide_grip_zoom(&c->glide, kept, c->drawn, c->drawnFor, c->frame.height, &c->frame.path);
     c->frame.dragButton = steered->dragButton;
     c->frame.anchorX = steered->anchorX;
     c->frame.anchorY = steered->anchorY;
@@ -1656,14 +1847,24 @@ ENTRY int camera_steer(Camera *c, unsigned handovers, const Frame *steered, doub
     // The picture drawn last can be past where the steered trajectory has the view then: ease from it.
     if (glide && c->drawnFor > 0) {
         Pose is = c->frame.path.at(c->drawnFor);
-        double pixels = camera_motion_jump(c->drawn.x, c->drawn.y, is.x, is.y, is.size, c->frame.height) +
-            std::fabs(c->drawn.size - is.size) * c->frame.height / (2 * std::max(is.size, 1e-6f));
+        double pixels = camera_pose_gap(c->drawn, is, c->frame.height);
         camera_glide_steer(&c->glide, c->drawn, c->drawnFor, pixels, &c->frame.path);
+        // The trace's Y line: a pan button's steer, from the picture drawn last.
+        CAMERA_TRACE(0, "Y %.6f %.6f %.6f %d %.3f | %.5f %.5f %.5f | %.5f %.5f %.5f | %.6f %.4f %.5f %.5f %.0f %.0f\n",
+                     camera_trace_now(), eventTime, c->drawnFor, steered->dragButton, pixels, c->drawn.x, c->drawn.y, c->drawn.size,
+                     is.x, is.y, is.size, c->frame.path.start, c->frame.path.frameTime, c->frame.path.panX, c->frame.path.panY,
+                     c->frame.path.driveX, c->frame.path.driveY);
     }
     camera_motion_steer(&c->motion, eventTime, c->lastHandover);
-    c->dirty = c->active = true;
+    c->dirty = true;
     SetEvent(c->wake);
     return 1;
+}
+// The refresh the last picture was drawn for (0: none yet): a pan key's up in the sandbox's
+// launcher keeps its drive through the step that picture showed (CameraSteer.Key).
+ENTRY double camera_drawn_for(Camera *c)
+{
+    return c->drawnForShared.load(std::memory_order_relaxed);
 }
 ENTRY int camera_warning(Camera *c, const BYTE *pixels, UINT width, UINT height)
 {
@@ -1750,4 +1951,20 @@ ENTRY void camera_read(View *out)
 {
     std::lock_guard lock(viewLock);
     *out = displayed;
+}
+// A pan button going down (the sandbox's launcher, raw input): `hold` 1 reads the view shown into
+// `out`, which grips there, and holds every picture drawn from then on at it, so none moves past
+// the grip before its steer is in (a moving view stepped back up to a refresh's motion, 36 px, when
+// a picture was drawn between the read and the steer); `hold` 0, once the steer is in or refused,
+// lets the view go on.
+ENTRY void camera_grip(int hold, View *out)
+{
+    std::lock_guard lock(viewLock);
+    if (hold)
+    {
+        gripHolds++;
+        if (out) *out = displayed;
+    }
+    else if (gripHolds > 0)
+        gripHolds--;
 }

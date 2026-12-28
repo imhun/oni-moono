@@ -19,11 +19,11 @@ namespace OniMoono.Host
     ///
     /// What they cover: clears, texture uploads and sampling (RGBA32, DXT1), Graphics.Blit
     /// (Hidden/BlitCopy, Klei/PostFX/FullScreen) and render textures read as textures, GL.Begin
-    /// geometry, mesh draws with byte colors, blending, depth tests, a depth shared by two color
-    /// targets, face culling into a render texture and into the back buffer, the stencil
-    /// (UI/Default's stencil properties), color write masks, and readback of render textures and
-    /// of the back buffer, whose rows the devices store in opposite orders.
-    internal static class DeviceScenes
+    /// geometry, mesh draws with byte colors, blending, depth tests, face culling into a render
+    /// texture and into the back buffer, the stencil (UI/Default's stencil properties), color
+    /// write masks, readback of render textures and of the back buffer, whose rows the devices
+    /// store in opposite orders, and a frame with more passes than one Metal command buffer takes.
+    internal static partial class DeviceScenes
     {
         const int Size = 64;
 
@@ -54,6 +54,7 @@ namespace OniMoono.Host
             AssetSystem.Initialize(dataDir);
             ProjectSettings.Load();
             PlayerLoop.Initialize();
+            OniMoono.Desktop.Gl.GlDevice.DebugOutput = options.GlDebug;
             var (platform, device) = Player.OpenDevice(options, new OniMoono.Desktop.WindowSettings("device scenes", Size, Size, FullScreenMode.Windowed));
             OniMoono.Engine.Platform.PlatformLoop.Install(platform);
             GraphicsDevice.Install(device);
@@ -90,7 +91,11 @@ namespace OniMoono.Host
             Scene("shared-depth-clear", SharedDepthClear);
             Scene("write-mask", WriteMask);
             Scene("texture-chain", TextureChain);
+            Scene("many-passes", ManyPasses);
+            Scene("read-back-in-bands", ReadBackInBands);
             Scene("screen", Screen);
+            if (options.CallScenes)
+                foreach (var (name, draw) in CallScenes(device)) Scene(name, draw);
             // A few frames presented (the window's layer or swap chain), the last picture's
             // back buffer as the scene drew it.
             for (int i = 0; i < 3; i++) device.Present();
@@ -478,6 +483,46 @@ namespace OniMoono.Host
             var c = Target();
             FullScreen(b, c);
             CheckQuadrants(run, Read(run, c), "and through Klei/PostFX/FullScreen", upsideDown: true);
+        }
+
+        /// Far more passes in one frame than a command buffer takes on Metal (MetalEncoderBudget):
+        /// the quadrants blitted back and forth between two render textures 600 times, a render
+        /// pass each, with no readback between them, then read. The passes run in their order
+        /// across the command buffers the frame is split into, so the picture is the quadrants.
+        static void ManyPasses(SceneRun run)
+        {
+            var a = Target(0);
+            var b = Target(0);
+            Graphics.Blit(Quadrants(), a);
+            for (int i = 0; i < 300; i++)
+            {
+                Graphics.Blit(a, b);
+                Graphics.Blit(b, a);
+            }
+            CheckQuadrants(run, Read(run, a), "600 blits between two render textures");
+        }
+
+        /// A read-back large enough to be read in bands from a copy (GlReadback.BandBytes), then
+        /// a new texture, which OpenGL may give the deleted copy's name: it is bound and uploaded
+        /// all the same.
+        static void ReadBackInBands(SceneRun run)
+        {
+            const int side = 3000;
+            var large = new RenderTexture(side, side, 0, RenderTextureFormat.ARGB32);
+            large.Create();
+            Graphics.SetRenderTarget(large);
+            GL.Clear(true, true, new Color(0f, 1f, 0f, 1f));
+            var request = UnityEngine.Rendering.AsyncGPUReadback.Request(large);
+            request.WaitForCompletion();
+            if (request.hasError) throw new InvalidOperationException("the read-back failed");
+            var data = request.GetData<Color32>();
+            var last = data[data.Length - 1];
+            if (last.g != 255 || last.r != 0) throw new InvalidOperationException($"the read-back has {last} last");
+            // Its buffer: the player loop would release it the frame after, and none runs here.
+            request.Shared.Device?.Release();
+            var rt = Target(0);
+            Graphics.Blit(Quadrants(), rt);
+            CheckQuadrants(run, Read(run, rt), "a texture made after the read-back");
         }
 
         /// The back buffer: the quadrants blitted to the screen, read back (its rows are stored

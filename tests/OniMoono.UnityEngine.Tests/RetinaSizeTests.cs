@@ -1,4 +1,3 @@
-using Brutal.Numerics;
 using OniMoono.Desktop;
 using OniMoono.Engine.Platform;
 using Xunit;
@@ -13,61 +12,31 @@ namespace OniMoono.Tests
         [Fact]
         public void AWindowAskedInPixelsIsHalfAsManyPointsAt2x()
         {
-            Assert.Equal(new int2(480, 270), GlfwPlatform.PixelsToPoints(new int2(960, 540), 2f));
-            Assert.Equal(new int2(800, 450), GlfwPlatform.PixelsToPoints(new int2(1600, 900), 2f));
-            Assert.Equal(new int2(1920, 1080), GlfwPlatform.PixelsToPoints(new int2(3840, 2160), 2f));
+            Assert.Equal(new Int2(480, 270), GlfwPlatform.PixelsToPoints(new Int2(960, 540), 2f));
+            Assert.Equal(new Int2(800, 450), GlfwPlatform.PixelsToPoints(new Int2(1600, 900), 2f));
+            Assert.Equal(new Int2(1920, 1080), GlfwPlatform.PixelsToPoints(new Int2(3840, 2160), 2f));
         }
 
         [Fact]
         public void TheDisplayIsReportedInPixelsAt2x()
         {
-            Assert.Equal(new int2(3840, 2160), GlfwPlatform.PointsToPixels(new int2(1920, 1080), 2f));
+            Assert.Equal(new Int2(3840, 2160), GlfwPlatform.PointsToPixels(new Int2(1920, 1080), 2f));
             Assert.Equal(new DisplayMode(3840, 2160, 60, 1), GlfwPlatform.InPixels(new DisplayMode(1920, 1080, 60, 1), 2f));
         }
 
         [Fact]
         public void At1xPointsArePixels()
         {
-            Assert.Equal(new int2(1366, 768), GlfwPlatform.PixelsToPoints(new int2(1366, 768), 1f));
-            Assert.Equal(new int2(1920, 1080), GlfwPlatform.PointsToPixels(new int2(1920, 1080), 1f));
+            Assert.Equal(new Int2(1366, 768), GlfwPlatform.PixelsToPoints(new Int2(1366, 768), 1f));
+            Assert.Equal(new Int2(1920, 1080), GlfwPlatform.PointsToPixels(new Int2(1920, 1080), 1f));
             Assert.Equal(new DisplayMode(1920, 1080, 120, 1), GlfwPlatform.InPixels(new DisplayMode(1920, 1080, 120, 1), 1f));
         }
 
         [Fact]
         public void AnOddSizeRoundsToWholePointsAndNeverToNone()
         {
-            Assert.Equal(new int2(683, 384), GlfwPlatform.PixelsToPoints(new int2(1366, 767), 2f));
-            Assert.Equal(new int2(1, 1), GlfwPlatform.PixelsToPoints(new int2(1, 1), 2f));
-        }
-
-        [Fact]
-        public void TheRenderScaleShrinksTheRenderedPixelsButNotTheWindow()
-        {
-            Assert.Equal(new int2(1792, 1061), GlfwPlatform.ScaleRenderSize(new int2(3584, 2122), 0.5f));
-            Assert.Equal(new int2(2688, 1592), GlfwPlatform.ScaleRenderSize(new int2(3584, 2122), 0.75f));
-            Assert.Equal(new int2(1, 1), GlfwPlatform.ScaleRenderSize(new int2(1, 1), 0.5f));
-        }
-
-        [Fact]
-        public void TheRenderScaleMapsThePointerIntoTheRenderedFrame()
-        {
-            var (position, height) = GlfwPlatform.PointerInRenderedFrame(
-                new UnityEngine.Vector2(896, 530.5f), new int2(1792, 1061), new int2(3584, 2122), null, 0.5f);
-            Assert.Equal(new UnityEngine.Vector2(896, 530.5f), position);
-            Assert.Equal(1061, height);
-            Assert.Equal(new UnityEngine.Vector2(896, 530), PointerPixels.ScreenMac(position, height));
-        }
-
-        [Fact]
-        public void OnlyAValidRenderScaleChangesTheSize()
-        {
-            Assert.Equal(1f, GlfwPlatform.ParseRenderScale(null));
-            Assert.Equal(1f, GlfwPlatform.ParseRenderScale(""));
-            Assert.Equal(1f, GlfwPlatform.ParseRenderScale("0"));
-            Assert.Equal(1f, GlfwPlatform.ParseRenderScale("1.5"));
-            Assert.Equal(1f, GlfwPlatform.ParseRenderScale("not a number"));
-            Assert.Equal(0.5f, GlfwPlatform.ParseRenderScale("0.5"));
-            Assert.Equal(0.75f, GlfwPlatform.ParseRenderScale("0.75"));
+            Assert.Equal(new Int2(683, 384), GlfwPlatform.PixelsToPoints(new Int2(1366, 767), 2f));
+            Assert.Equal(new Int2(1, 1), GlfwPlatform.PixelsToPoints(new Int2(1, 1), 2f));
         }
 
         [Fact]

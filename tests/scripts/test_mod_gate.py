@@ -193,6 +193,33 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             oni.get('../../etc/passwd')
 
+    def test_gates_at_once_share_the_cache(self):
+        # A sweep's two players install at once: both gates fetch and write the same files.
+        import threading
+
+        files, cache = onimaxxing(), tempfile.mkdtemp(dir=self.temp.name)
+        barrier = threading.Barrier(4)
+        fake = Fake(files)
+
+        def fetch(url):
+            data = fake(url)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                barrier.wait(timeout=2)  # every gate fetched: they write together
+            return data
+
+        verdicts = []
+
+        def one():
+            verdicts.append(gate.gate([MID], ws=self.ws, acf=self.acf, oni=gate.Onimaxxing(761015, cache=cache, fetch=fetch), depot=self.depot))
+
+        threads = [threading.Thread(target=one) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual([v[MID]['verdict'] for v in verdicts], ['pass'] * 4)
+        self.assertEqual([f for _, _, names in os.walk(cache) for f in names if f.endswith('.tmp')], [])
+
     def test_unreachable_onimaxxing_skips(self):
         def down(url):
             raise ConnectionError('down')
@@ -274,6 +301,20 @@ class Profile(unittest.TestCase):
                 # Nowhere to take it from: no folder, so the gate says not downloaded.
                 self.assertIsNone(ws_mods.unpack('9000000002'))
                 self.assertFalse(os.path.exists(os.path.join(ws, '9000000002')))
+
+    def test_steamcmd_is_the_main_checkouts_when_the_worktree_has_none(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tree, main = os.path.join(temp, 'tree'), os.path.join(temp, 'main')
+            own, shared = (os.path.join(r, 'out', 'local-tools', 'steamcmd') for r in (tree, main))
+            find = lambda env: ws_mods.steamcmd_folder(env, tree, lambda root: main)
+            self.assertEqual(find({}), own)  # neither has it: this checkout's, as before
+            os.makedirs(shared)
+            open(os.path.join(shared, 'steamcmd.sh'), 'w').close()
+            self.assertEqual(find({}), shared)
+            os.makedirs(own)
+            open(os.path.join(own, 'steamcmd.sh'), 'w').close()
+            self.assertEqual(find({}), own)
+            self.assertEqual(find({'ONI_STEAMCMD': '/elsewhere'}), '/elsewhere')
 
 
 class Layouts(unittest.TestCase):

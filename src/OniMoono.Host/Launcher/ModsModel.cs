@@ -201,7 +201,7 @@ namespace OniMoono.Host.Launcher
         {
             if (started) return;
             started = true;
-            if (m.GameBuild is { } b) reviewTask = Onimaxxing.Load(m.C.PersistentDataPath, b, m.C.Log);
+            if (m.GameBuild is { } b) reviewTask = Task.Run(() => { LauncherTrace.Slow(); return Onimaxxing.Load(m.C.PersistentDataPath, b, m.C.Log); });
             else Reviews = false;
             if (sample != null)
             {
@@ -217,6 +217,8 @@ namespace OniMoono.Host.Launcher
                 m.C.Log($"launcher: {(Store.Length > 0 ? Store + "'s" : "not a Steam")} copy of the game: no Workshop, the mods are local");
                 return;
             }
+            // (The tests' switch: whichever page asks, the user's Steam isn't reached.)
+            if (Environment.GetEnvironmentVariable("ONI_LAUNCHER_STEAM") == "off") return;
             var library = Sandbox.Steam.SteamRecord.GameLibrary(m.C.DataDir);
             if (m.C.Options.NativeOverrides.TryGetValue(OperatingSystem.IsWindows() ? "steam_api64" : "steam_api", out var testDouble)) library = testDouble;
             // Steam's start and a read with its items, in the background; the first check of the
@@ -254,25 +256,11 @@ namespace OniMoono.Host.Launcher
             if (Steam is { Started: true } s && Checking is not { Ended: false })
             {
                 var ids = rows.Where(r => r.WorkshopId != 0).Select(r => r.WorkshopId).ToList();
-                Checking = new WorkshopCheck(s, ids, maxAge, false, now, m.C.Log);
+                Checking = new WorkshopCheck(s, ids, maxAge, now, m.C.Log);
                 CheckFailed = false;
             }
             if (reload) Reload();
             return true;
-        }
-
-        readonly Dictionary<ulong, WorkshopCheck> descriptions = new();
-        readonly Dictionary<ulong, string> longDescriptions = new();
-
-        /// A Workshop mod's full description, asked for once when its panel shows (the checks
-        /// leave it out); null until it came.
-        public string? LongDescription(ModRow row)
-        {
-            if (row.WorkshopId == 0 || Steam is not { Started: true } s) return null;
-            if (longDescriptions.TryGetValue(row.WorkshopId, out var text)) return text;
-            if (!descriptions.ContainsKey(row.WorkshopId))
-                descriptions[row.WorkshopId] = new WorkshopCheck(s, [row.WorkshopId], 3600, true, Environment.TickCount64, m.C.Log);
-            return null;
         }
 
         /// The list read again, on the window's thread.
@@ -513,7 +501,7 @@ namespace OniMoono.Host.Launcher
             }
             if (newDetails == null && detailsWanted.Count > 0)
             {
-                newDetails = new WorkshopCheck(s, detailsWanted.ToList(), 0, false, now, m.C.Log);
+                newDetails = new WorkshopCheck(s, detailsWanted.ToList(), 0, now, m.C.Log);
                 detailsWanted.Clear();
             }
             if (newDetails is { } check && (check.Tick(now) || check.Ended))
@@ -622,6 +610,11 @@ namespace OniMoono.Host.Launcher
             return authorNames.TryGetValue(d.Owner, out var name) ? new ModAuthor(ModAuthor.Drawable(name), d.Owner) : null;
         }
 
+        /// The mod has no author's name yet, and one may still come: from the catalog, Steam's
+        /// start, the mod's page details, or Steam's answer for its owner.
+        public bool AuthorComing(ModRow row) =>
+            row.WorkshopId != 0 && row.Author == null && (reviewTask != null || steamTask != null || DescriptionLoading(row) || row.Details is { Owner: not 0 } && Steam is { Started: true });
+
         Dictionary<ulong, string> ReadNames()
         {
             try
@@ -700,13 +693,6 @@ namespace OniMoono.Host.Launcher
                 Sync("details");
                 changed = true;
             }
-            foreach (var (id, c) in descriptions.ToList())
-                if (c.Tick(now) || c.Ended)
-                {
-                    descriptions.Remove(id);
-                    longDescriptions[id] = c.Found.TryGetValue(id, out var d) ? d.Description : "";
-                    changed = true;
-                }
             if (GitHub.Tick(out bool filesChanged) | Add.Tick(out bool added)) changed = true;
             if (filesChanged || added) Reload();
             if (Updates is { } updates && Source is { } steam)
@@ -798,7 +784,17 @@ namespace OniMoono.Host.Launcher
 
         /// Update before Play: the player's "the launcher updates the mods", which the sync and
         /// the adds of new subscriptions belong to; off, the launcher leaves them to the game.
-        public bool SyncOn => m.Settings.UpdateModsBeforePlay ?? false;
+        public bool SyncOn => Mode == ModHolds.Mode.BeforePlay;
+
+        /// The Updates mode (ModHolds): In game, Before Play or Manual.
+        public ModHolds.Mode Mode => ModHolds.ModeOf(m.Settings);
+        /// The Workshop mods the player paused (shown outside Manual only: ShowsPaused).
+        public IReadOnlySet<ulong> Paused => m.Settings.PausedMods;
+        /// The row shows as paused: a paused Workshop mod, outside Manual.
+        public bool ShowsPaused(ModRow row) => ModHolds.ShowsPaused(Mode, Paused, row.WorkshopId);
+        /// Out of date as the page counts it (the Out of date tab, Update all, the Play page):
+        /// a newer upload, a paused mod's aside (outside Manual).
+        public bool OutOfDate(ModRow row) => ModHolds.OutOfDate(Mode, Paused, row.WorkshopId, row.Outdated);
 
         /// Steam's download of a subscribed item it hasn't installed yet (Pending): its bytes, or
         /// null when none runs.
@@ -828,6 +824,8 @@ namespace OniMoono.Host.Launcher
             var items = new Dictionary<ulong, WorkshopItem>();
             foreach (var id in subs.Concat(rows.Select(r => r.WorkshopId)).Where(id => id != 0)) items[id] = s.Item(id);
             var busy = updates.All.Where(u => u.Active || u.Phase == UpdatePhase.WaitingForGame).Select(u => u.Id).ToHashSet();
+            // (A paused mod is held at its copy: the sync leaves it as it is.)
+            busy.UnionWith(Paused);
             bool on = SyncOn;
             var copy = gameCopy;
             var log = m.C.Log;
@@ -884,7 +882,7 @@ namespace OniMoono.Host.Launcher
         public void UpdateAll()
         {
             if (!Ready) return;
-            foreach (var row in rows.Where(r => r.Outdated && UpdateOf(r) is not { Active: true })) Update(row);
+            foreach (var row in rows.Where(r => OutOfDate(r) && UpdateOf(r) is not { Active: true })) Update(row);
         }
 
         /// Whether the original game runs now: the mods list is then the
@@ -892,7 +890,9 @@ namespace OniMoono.Host.Launcher
         public static bool GameRunning()
         {
             // Another Moono game can't run beside the launcher, which holds the single-instance
-            // check (SingleInstance) for the game it starts; the original can.
+            // check (SingleInstance) for the game it starts; the original can. The launcher's
+            // tests (ONI_LAUNCHER_NO_GAME=1) share the machine with other tests' original games.
+            if (Environment.GetEnvironmentVariable("ONI_LAUNCHER_NO_GAME") == "1") return false;
             var found = Process.GetProcessesByName("OxygenNotIncluded");
             foreach (var p in found) p.Dispose();
             return found.Length > 0;
@@ -938,6 +938,22 @@ namespace OniMoono.Host.Launcher
         public GitHubMods GitHub => github ??= new GitHubMods(m.C.PersistentDataPath, GameSettings, () => m.Settings.GitHubMirror, () => m.GameBuild, http, m.C.Log);
         public AddMods Add => add ??= new AddMods(GitHub, m.C.PersistentDataPath, GameSettings, m.C.Log);
 
+        /// The mods' downloads and installs for the taskbar's progress (TaskbarProgress): the
+        /// Workshop's updates and adds, GitHub's updates and roll backs, and Add mod's download
+        /// and install (not known how far along).
+        public List<ProgressItem> ProgressItems()
+        {
+            var items = new List<ProgressItem>();
+            foreach (var u in Updates?.All ?? [])
+                items.Add(ProgressItem.Of("workshop:" + u.Id, u.Phase, (long)Math.Min(u.Bytes, long.MaxValue), (long)Math.Min(u.Total, long.MaxValue)));
+            if (github != null)
+                foreach (var (key, c) in github.Changes)
+                    items.Add(ProgressItem.Of("github:" + key, c.Phase, c.Bytes, c.Total));
+            if (add != null)
+                items.Add(new ProgressItem("add", add.Opening != null || add.Installing != null, add.Problem != null, null));
+            return items;
+        }
+
         static HttpClient MakeHttp()
         {
             var h = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
@@ -956,7 +972,9 @@ namespace OniMoono.Host.Launcher
                 var url = row.Details?.PreviewUrl;
                 var local = ModFolder.Preview(row.Folder);
                 var cache = row.WorkshopId != 0 ? Path.Combine(m.C.PersistentDataPath, "oni-moono", "previews", row.WorkshopId + ".img") : null;
-                pictures[key] = task = Task.Run(async () => DecodedPicture.From(await Bytes()));
+                // (Nothing to read: known at once, so its panel never keeps a place for a picture.)
+                pictures[key] = task = cache == null && url == null && local == null ? Task.FromResult<DecodedPicture?>(null)
+                    : Task.Run(async () => DecodedPicture.From(await Bytes()));
                 async Task<byte[]?> Bytes()
                 {
                     // ONI_LAUNCHER_SLOW_PREVIEWS=MS (captures of the loading state): each preview later.
@@ -987,8 +1005,10 @@ namespace OniMoono.Host.Launcher
         /// The mod's preview is still being fetched or read.
         public bool PictureLoading(ModRow row) => pictures.TryGetValue(row.Entry.Key, out var task) && !task.IsCompleted;
 
-        /// The mod's full description is still being asked for (LongDescription).
-        public bool DescriptionLoading(ModRow row) => row.WorkshopId != 0 && descriptions.ContainsKey(row.WorkshopId);
+        /// The mod's page details, its description among them, are still to come (the launcher's
+        /// first moments, or a mod subscribed to just now).
+        public bool DescriptionLoading(ModRow row) =>
+            row.WorkshopId != 0 && row.Details == null && (steamTask != null || Checking is { Ended: false } || newDetails != null || detailsWanted.Contains(row.WorkshopId));
 
         ReleaseNotesStore? notesStore;
         ReleaseNotesStore NotesStore => notesStore ??= new ReleaseNotesStore(ReleaseNotesStore.DefaultHandler(), Path.Combine(m.C.PersistentDataPath, "oni-moono", "notes"), m.C.Log);
@@ -1083,7 +1103,7 @@ namespace OniMoono.Host.Launcher
         readonly Dictionary<ulong, DetailsAnswer> answers = new();
         ulong calls;
 
-        public ulong QueryDetails(IReadOnlyList<ulong> ids, uint maxAge, bool longDescription)
+        public ulong QueryDetails(IReadOnlyList<ulong> ids, uint maxAge)
         {
             answers[++calls] = new DetailsAnswer(1, ids.Select(id => new WorkshopDetails(id, "", "", Updated, null, 1, id, (long)Bytes)).ToList());
             return calls;

@@ -29,41 +29,46 @@ namespace OniMoono.Host.GameTweaks
     /// that change gameplay (Changes gameplay, Bug fixes) that still changes what the game does a little (off by default, left out
     /// of `exact`). `OnByDefault`: a tweak that changes what the game does (left out of `exact`)
     /// but is on by default all the same (the player's choice: path-probe-repair,
-    /// fix-load-screen-clicks, fix-sound-piles, fix-timelapse-snapshots, fix-table-scroll,
+    /// fix-load-screen-clicks, fix-sound-piles, fix-timelapse-snapshots, fix-table-scroll, fix-crash-blame,
     /// partitioner-slot-quarantine).
+    /// `CostsSpeed`: a tweak that spends frame time on something other than speed (left out of
+    /// `performance` and `all`, which players use for the highest frame rate).
     /// `WindowsOnly`: a player's option the screen shows on Windows only (Auto HDR); its strings
     /// are in the catalog on every OS. `OnlyOn`: the systems ("windows", "macos", "linux") whose
     /// screen shows the row, in place of WindowsOnly (the sandbox). `Requires`: the row (a toggle)
     /// this one does nothing without (the smooth camera's margin, the smooth camera): while that
     /// row shows off, or can't be changed on, this one shows grayed out with "Needs" and that
     /// row's title, its value kept (TweakRowState.NeedsRow); hidden where that row is.
+    /// `RequiresChoice`: where the required row has choices (garbage collection, for the GC
+    /// thread pinning), the one this row needs: grayed out while that row shows another.
     internal sealed record TweakInfo(string Id, TweakGroup Group, string Title, string Effect, string Detail = "", TweakGain? Gain = null, bool IsTweak = true,
-        string[]? Choices = null, bool ChangesBehaviour = false, bool OnByDefault = false, string[]? CatalogChoices = null, bool WindowsOnly = false,
-        string[]? OnlyOn = null, string? Requires = null)
+        string[]? Choices = null, bool ChangesBehaviour = false, bool OnByDefault = false, string[]? CatalogChoices = null, bool WindowsOnly = false, bool CostsSpeed = false,
+        string[]? OnlyOn = null, string? Requires = null, string? RequiresChoice = null)
     {
         /// The game's files can take the row away (TweakChecks): a tweak, or the smooth camera,
-        /// an option whose patches are checked as a tweak's are. Unavailable, it shows grayed out.
-        public bool CheckedOnGame => IsTweak || Id == GameTweakNames.AsyncCameraRow;
+        /// and Mod Safe Mode, options whose patches are checked as a tweak's are. Unavailable, it shows grayed out.
+        public bool CheckedOnGame => IsTweak || Id is GameTweakNames.AsyncCameraRow or GameTweakNames.ModSafeModeRow;
 
         /// The screen shows the row on this system (and the row it requires).
         public bool ShownHere => (OnlyOn != null ? OnlyOn.Any(OperatingSystem.IsOSPlatform) : !WindowsOnly || OperatingSystem.IsWindows())
             && (Requires == null || GameTweakNames.Rows.First(r => r.Id == Requires).ShownHere);
 
-        /// The launch option that sets this row (shown in its tooltip); "" for none (update checks).
+        /// The launch option that sets this row (shown in its tooltip); "" for none (update checks, Mod Safe Mode, the title bar).
         public string LaunchOption => Id switch
         {
-            GameTweakNames.UpdateCheckRow => "",
+            GameTweakNames.UpdateCheckRow or GameTweakNames.ModSafeModeRow or GameTweakNames.DarkTitleBarRow => "",
             GameTweakNames.SplashRow => "--splash moo",
             GameTweakNames.FrameStatsRow => "--frame-stats",
             GameTweakNames.LogPathsRow => "--log-paths hidden",
             GameTweakNames.GpuRow => "--gpu " + string.Join("|", Choices!),
             GameTweakNames.RendererRow => "--renderer " + string.Join("|", Choices!),
-            GameTweakNames.RenderScaleRow => "--render-scale 0.25..1.0",
             GameTweakNames.AsyncCameraRow => "--smooth-camera on|off",
             GameTweakNames.SmoothCameraMarginRow => "--smooth-camera-margin " + string.Join("|", Choices!),
             GameTweakNames.DxgiRow => "--dxgi on|off",
             GameTweakNames.StallRepeatsRow => "--stall-repeats on|off",
             GameTweakNames.GcRow => "--gc " + string.Join("|", Choices!),
+            GameTweakNames.GcPinningRow => "--gc-pinning " + string.Join("|", Choices!),
+            GameTweakNames.LargePagesRow => "--large-pages on|off",
             GameTweakNames.AutoHdrRow => "--auto-hdr " + string.Join("|", Choices!),
             GameTweakNames.SandboxRow => "--sandbox " + string.Join("|", Choices!),
             GameTweakNames.LauncherRow => "--launcher on|off",
@@ -78,15 +83,14 @@ namespace OniMoono.Host.GameTweaks
     /// before the game's assemblies (Harmony among them) can be resolved, and the tests compile it in.
     internal static class GameTweakNames
     {
-        public const string SplashRow = "splash", FrameStatsRow = "frame-stats", LogPathsRow = "log-paths", GpuRow = "gpu", RendererRow = "renderer",
-            RenderScaleRow = "render-scale", DxgiRow = "dxgi", StallRepeatsRow = "stall-repeats", AsyncCameraRow = "smooth-camera", SmoothCameraMarginRow = "smooth-camera-margin",
-            UpdateCheckRow = "update-check", GcRow = "gc", AutoHdrRow = "auto-hdr", SandboxRow = "sandbox", LauncherRow = "launcher";
+        public const string SplashRow = "splash", FrameStatsRow = "frame-stats", LogPathsRow = "log-paths", GpuRow = "gpu", RendererRow = "renderer", DxgiRow = "dxgi", StallRepeatsRow = "stall-repeats", AsyncCameraRow = "smooth-camera", SmoothCameraMarginRow = "smooth-camera-margin",
+            UpdateCheckRow = "update-check", ModSafeModeRow = "mod-safe-mode", GcRow = "gc", GcPinningRow = "gc-pinning", LargePagesRow = "large-pages", AutoHdrRow = "auto-hdr", DarkTitleBarRow = "dark-title-bar", SandboxRow = "sandbox", LauncherRow = "launcher";
         public const string FastSaveCompression = "fast-save-compression", BackgroundSave = "background-save", NoSaveGc = "no-save-gc", PostLoadGc = "post-load-gc",
             FastSerialization = "fast-serialization", FastParticleCollision = "fast-particle-collision", CompactNavLinks = "compact-nav-links",
-            PagedPathGrids = "paged-path-grids", FetchByCell = "fetch-by-cell", InstantReachability = "instant-reachability", SoundPiles = "fix-sound-piles", TimelapseSnapshots = "fix-timelapse-snapshots", TableScroll = "fix-table-scroll", SlotQuarantine = "partitioner-slot-quarantine", OldColonyMemory = "fix-old-colony-memory", LazyTableRefresh = "lazy-table-refresh",
+            PagedPathGrids = "paged-path-grids", FetchByCell = "fetch-by-cell", InstantReachability = "instant-reachability", SoundPiles = "fix-sound-piles", TimelapseSnapshots = "fix-timelapse-snapshots", TableScroll = "fix-table-scroll", SlotQuarantine = "partitioner-slot-quarantine", OldColonyMemory = "fix-old-colony-memory", DestroyedItemMemory = "fix-destroyed-item-memory", DuplicantAtlases = "fix-duplicant-atlases", LazyTableRefresh = "lazy-table-refresh",
             ExactWorldgen = "exact-worldgen", FastPipeRebuilds = "fast-pipe-rebuilds", SharedDuplicates = "shared-duplicates", CompactReports = "compact-report-history", CompactReportEntries = "compact-report-entries",
             SimStepPace = "sim-step-pace", LowFpsTiming = "low-fps-timing", FmodStealFix = "fmod-steal-fix",
-            LoadingAnimation = "loading-animation";
+            LoadingAnimation = "loading-animation", CrashBlame = "fix-crash-blame", KeepModsAfterCrash = "keep-mods-after-crash";
 
         // The gains shown in the screen's tooltips. Measured on Linux under WSL2, where the game's
         // code ran about half as fast as on Windows (docs/PERFORMANCE.md, "How it's measured"); a
@@ -116,6 +120,21 @@ namespace OniMoono.Host.GameTweaks
 
         static readonly TweakGain PipesGain = new("PIPES", "each pipe network rebuild ~25 ms shorter on a colony with 27,000 pipes (~57 → ~32 ms)",
             "a late-game base-game colony with 27,000 pipes", "Linux under WSL2", "2026-11-10", "docs/PERFORMANCE.md#the-tweaks (fast-pipe-rebuilds)");
+
+        static readonly TweakGain CrowdingGain = new("CROWDING", "the hitch after a tile change beside 5,000 critters ~1 s → ~0.05 s",
+            "a late-game Spaced Out colony with 5,000 critters in one open area", "Linux under WSL2", "2026-12-13", "docs/PERFORMANCE.md#the-tweaks (fast-crowding-checks)");
+
+        static readonly TweakGain ClosestGain = new("CLOSEST", "a Bionic Duplicant's power bank search ~1.1 → ~0.35 ms, ~0.36 ms a frame with 12 Bionic Duplicants",
+            "a late-game Spaced Out colony with 2,300 power banks", "Windows", "2026-12-16", "docs/research/bionic-sensors-and-sweepers.md");
+
+        static readonly TweakGain ErrandsGain = new("ERRANDS", "a building's Errands tab with 150 errands ~28 → ~2 ms a frame",
+            "a mid-game Spaced Out colony with 50 Duplicants", "Windows", "2026-12-17", "docs/PERFORMANCE.md#the-tweaks (fast-errands-tab)");
+
+        static readonly TweakGain CullGain = new("CULL", "a frame ~10.3 → ~9.8 ms, with about 460 of 690 animation draws a frame skipped",
+            "a late-game Spaced Out colony with every DLC (cycle 17,000+)", "Windows", "2026-12-17", "docs/research/off-screen-visuals.md");
+
+        static readonly TweakGain ArmsGain = new("ARMS", "the auto-sweepers' update once a game second ~14 → ~9 ms",
+            "a very late colony with 324 auto-sweepers beside large piles", "Windows", "2026-12-16", "docs/research/bionic-sensors-and-sweepers.md");
 
         static readonly TweakGain EntriesGain = new("ENTRIES", "4.2 M fewer objects and 7.9 M fewer references for a full memory cleanup to trace on a late-game colony; its pause an estimated ~12% shorter (from a cost model, not timed)",
             "a late-game Spaced Out colony with every DLC (cycle 17,000+)", "Linux under WSL2", "2026-11-17", "docs/research/live-managed-heap.md#designs (reachable objects 29.60 → 25.36 M, references 85.96 → 78.08 M, small-object heap 2,982 → 2,632 MB)");
@@ -148,18 +167,17 @@ namespace OniMoono.Host.GameTweaks
                 "Auto uses Vulkan, then Direct3D 11 (Windows only), then OpenGL, whichever starts first. Integrated graphics try Direct3D 11 first. Visuals should look the same. AMD graphics cards and older graphics drivers may crash or show glitches with Vulkan or OpenGL.", IsTweak: false, Choices: OniMoono.Desktop.Renderers.TweakChoices(OperatingSystem.IsWindows()), CatalogChoices: OniMoono.Desktop.Renderers.TweakChoices(windows: true)),
             new(GpuRow, OptionsGraphics, "Graphics card", "Integrated or discrete graphics, on PCs that have both. Needs a restart.",
                 "Default picks the faster GPU on Windows, as in the original. On Windows with OpenGL, Windows' Graphics settings win over this.", IsTweak: false, Choices: [OniMoono.Host.GpuChoice.Default, OniMoono.Host.GpuChoice.Discrete, OniMoono.Host.GpuChoice.Integrated]),
-            new(RenderScaleRow, OptionsGraphics, "Render scale", "Renders below the window's resolution for more FPS, with softer edges.",
-                "100% is sharpest. 75% is the balanced default on Intel Macs. Lower values are faster. Needs a restart.",
-                IsTweak: false, Choices: ["1", "0.75", "0.5"]),
             new(DxgiRow, OptionsGraphics, "Present through Direct3D on Windows", "Shows frames through Direct3D, as the original game does. Needs a restart.",
                 "Lets Windows features and overlays made for Direct3D games, such as Auto HDR, work as with the original. No effect on Linux.", IsTweak: false),
             new(AsyncCameraRow, OptionsGraphics, "Smooth camera", "Experimental. The camera moves apart from the game's frame rate, so it consistently feels smooth.",
-                "Uses more video memory. Uses Vulkan. On Windows, enable Direct3D presentation. Applies from the next start. FPS counters such as Steam's show the display's rate, not the game's.", IsTweak: false, OnlyOn: ["linux", "windows"]),
+                "Uses more video memory. Uses Vulkan. On Windows, enable Direct3D presentation. Needs a restart. FPS counters such as Steam's show the display's rate, not the game's.", IsTweak: false, OnlyOn: ["linux", "windows"]),
             new(SmoothCameraMarginRow, OptionsGraphics, "Smooth camera margin", "How far past the screen's edge to draw, so fast pans stay sharp.",
-                "Normal draws 1.2 times the screen and adds about 1 ms per game frame; Wide draws 1.4 times and a bit more. With Normal, fast pans may show blurry edges; Off blurs them most. Applies from the next start.",
+                "Normal draws 1.2 times the screen and adds about 1 ms per game frame; Wide draws 1.4 times and a bit more. With Normal, fast pans may show blurry edges; Off blurs them most. Needs a restart.",
                 IsTweak: false, Choices: ["off", "normal", "wide"], OnlyOn: ["linux", "windows"], Requires: AsyncCameraRow),
-            new(AutoHdrRow, OptionsGraphics, "Auto HDR", "Lets Windows' Auto HDR brighten the game on an HDR display. Applies from the next start.",
+            new(AutoHdrRow, OptionsGraphics, "Auto HDR", "Lets Windows' Auto HDR brighten the game on an HDR display. Needs a restart.",
                 "Windows (default) follows the Auto HDR switch in Windows' display settings.", IsTweak: false, Choices: [OniMoono.Host.AutoHdr.Follow, OniMoono.Host.AutoHdr.On, OniMoono.Host.AutoHdr.Off], WindowsOnly: true),
+            new(DarkTitleBarRow, OptionsGraphics, "Dark title bar", "The game window's title bar matches the game's dark colors.",
+                "Windows only, when the game is in a window. Off: Windows' own title bar, as in the original.", IsTweak: false, WindowsOnly: true),
             new(LauncherRow, OptionsSystem, "Use the Moono launcher", "A window before the game for mods, updates and the sandbox.",
                 "Play in it starts the game. The sandbox needs it.", IsTweak: false),
             new(SandboxRow, OptionsSystem, "Run in a sandbox ({0})", "Stops mods from downloading and running programs or reading your files outside the game's folders.",
@@ -169,6 +187,8 @@ namespace OniMoono.Host.GameTweaks
             // (Not "Check for updates": the title font draws a lowercase f as a capital.)
             new(UpdateCheckRow, OptionsSystem, "Update check", "The main menu says when a newer Moono is out.",
                 "For installs from GitHub. Checks GitHub at most every 6 hours for updates. Steam Workshop installs are updated by Steam.", IsTweak: false),
+            new(ModSafeModeRow, OptionsSystem, "Mod Safe Mode", "After a crash while loading mods, the next start loads none but translations.",
+                "Off: your mods always load, even after such a crash.", IsTweak: false),
             new(FrameStatsRow, OptionsSystem, "Frame stats in the log", "Writes frame timings to Player.log, for reporting slowness. Adds performance overhead.",
                 IsTweak: false),
             new(LogPathsRow, OptionsSystem, "Hide personal paths in the log", "Player.log hides your user name, folders and account IDs.",
@@ -177,6 +197,13 @@ namespace OniMoono.Host.GameTweaks
                 "Windows only.", IsTweak: false),
             new(GcRow, OptionsSystem, "Garbage collection", "How the game frees memory. Needs a restart.",
                 "Fast (default) has rare, short pauses but uses more memory. Low memory uses about 0.8 GB less on a large colony but pauses more often and loads slower.", IsTweak: false, Choices: [OniMoono.Host.GcMode.Fast, OniMoono.Host.GcMode.LowMemory]),
+            new(GcPinningRow, OptionsSystem, "Pin garbage collection threads", "Keeps each garbage collection thread on one processor. Needs a restart.",
+                "Auto (default) pins them, except on CPUs with performance and efficiency cores. Pinned is a little faster, but the game can freeze while another program keeps a processor busy. Only with Fast garbage collection.",
+                IsTweak: false, Choices: [OniMoono.Host.GcMode.PinAuto, OniMoono.Host.GcMode.PinOn, OniMoono.Host.GcMode.PinOff], OnlyOn: ["linux", "windows"],
+                Requires: GcRow, RequiresChoice: OniMoono.Host.GcMode.Fast),
+            new(LargePagesRow, OptionsSystem, "Large memory pages", "May raise the frame rate on large colonies. Needs a restart.",
+                "Experimental. After a colony loads, its memory is moved to 2 MB pages in the background. Small hitches are possible while that runs. Needs Linux 6.1 or newer.",
+                IsTweak: false, OnlyOn: ["linux"]),
 
             new("fast-load-screen", General, "Faster Load screen", "The Load screen opens faster with many saves.", "", LoadScreenGain),
             new(LoadingAnimation, General, "Moving loading screen", "The loading screen keeps moving while a colony loads.",
@@ -184,6 +211,8 @@ namespace OniMoono.Host.GameTweaks
             new(FmodStealFix, General, "Sound crash guard", "Fixes a sound bug that can crash the game when many sounds play at once.", "Sound is unchanged."),
             new(ExactWorldgen, General, "Worldgen as in the original", "A seed makes the same map as in the original game.",
                 "Off: borders between biomes can come out slightly different on new maps. Existing saves aren't affected."),
+            new(KeepModsAfterCrash, General, "Keep mods on when the game crashes", "The game doesn't turn mods off by itself after a crash.",
+                "The crash window still marks the mods to blame, and you can turn them off there. A mod that fails to load stays on too.", ChangesBehaviour: true),
 
             new(FastSerialization, Saving, "Faster save writing", "Autosaves take less time."),
             new("fast-save-type-checks", Saving, "Faster save checks", "Autosaves take less time."),
@@ -203,6 +232,12 @@ namespace OniMoono.Host.GameTweaks
             new("fast-conduit-sorts", Simulation, "Faster pipe and rail updates", "Less work sorting pipe and rail buildings each second."),
             new("fast-conveyor-paths", Simulation, "Faster conveyor rebuilds", "Building or removing conveyor rails doesn't stall the game.", "", ConveyorGain),
             new(FastPipeRebuilds, Simulation, "Faster pipe network rebuilds", "Building or removing pipes doesn't stall the game.", "", PipesGain),
+            new("fast-crowding-checks", Simulation, "Faster critter crowding checks", "Building or digging where many critters roam doesn't stall the game.",
+                "When a tile or building changes an area, each critter in it counts the area's critters again and remakes the area's room, so a herd of thousands took a long pause. Each count now goes on from the last one and the rooms take less work, with the same result.", CrowdingGain),
+            new("fast-food-search", Simulation, "Faster critter meal searches", "Hungry critters look only at the items they can eat.",
+                "In the original, each one goes through everything around it, other critters included. That adds up where thousands live close together."),
+            new("fast-closest-items", Simulation, "Faster Bionic supply searches", "Less work for Bionic Duplicants finding power banks and other supplies.", "", ClosestGain),
+            new("fast-arm-batches", Simulation, "Faster auto-sweeper updates", "Auto-sweepers' checks spread evenly over the CPU's cores.", "", ArmsGain),
             new(CompactNavLinks, Simulation, "Compact navigation links", "Pathfinding data uses much less memory."),
             new("fast-smi-lookups", Simulation, "Faster state machine lookups", "Less work finding an object's state machines."),
             new("fast-save-roots", Simulation, "Faster conveyor item moves", "Items moving between rails and buildings take less work."),
@@ -220,11 +255,13 @@ namespace OniMoono.Host.GameTweaks
             new(LazyTableRefresh, Graphics, "Update only the table rows in sight", "Tables such as Vitals and Priorities don't stutter with many Duplicants.",
                 "Rows out of sight update as they scroll into view. Off while a mod changes how tables update.", ChangesBehaviour: true, OnByDefault: true),
             new("fast-table-rows", Graphics, "Tables open sooner", "Consumables, Vitals and Priorities open much faster with many Duplicants."),
+            new("fast-errands-tab", Graphics, "Smoother errands tab", "A building's Errands tab doesn't slow the game when it has many errands.", "", ErrandsGain),
 
             new("fast-anim-events", Graphics, "Faster animation events", "Less work checking animations' sound and effect cues."),
             new("fast-anim-frames", Graphics, "Quicker animation loops", "Less work finding each looping animation's current frame."),
             new("fast-anim-cleanup", Graphics, "Faster animation cleanup", "Less work clearing removed animations."),
             new("fast-anim-batches", Graphics, "Parallel animation uploads", "Animation data for the graphics card is prepared on several threads."),
+            new("cull-anim-batches", Graphics, "Skip unseen animations", "Animations out of view aren't drawn.", "", CullGain),
             new("fast-symbol-overrides", Graphics, "Fewer animation uploads", "Swapped animation parts are re-sent to the graphics card only when they change."),
             new("trim-anim-lists", Graphics, "Trimmed animation lists", "Animation data uses about 65 MB less memory."),
             new("fast-overlay-removals", Graphics, "Smoother decor overlay", "The Decor overlay doesn't stutter when items are stored or used up."),
@@ -243,6 +280,8 @@ namespace OniMoono.Host.GameTweaks
                 "Covers automation signals, heat damage and work that waits on an animation. Each part turns off if a mod changes it."),
             new("brain-rate", ChangesGameplay, "Cap critter and Duplicant brain updates", "Above 30 fps, critters and Duplicants decide what to do no more often than at 30 fps.",
                 "Critters may act at slightly different moments than in the original."),
+            new("more-critter-turns", ChangesGameplay, "More responsive critters", "Every critter gets a chance to act at least once every 15 game seconds, even with thousands of them.",
+                "Ranches may produce more than in the original. Uses more CPU the more critters there are, so the largest colonies may still wait longer.", CostsSpeed: true),
             new("critter-needs-first", BugFixes, "Hungry critters get the next turn", "In big colonies at low frame rates, Slicksters and Pufts keep excreting and Beetas still attack.",
                 "Other critters wait slightly longer for their turn."),
             new("off-world-fallers", BugFixes, "Land items lost below a world", "Items that fall out of a world, such as from a rocket's chute, land instead of falling forever."),
@@ -258,31 +297,51 @@ namespace OniMoono.Host.GameTweaks
                 OnByDefault: true),
             new(OldColonyMemory, BugFixes, "Release the last colony on load", "Loading a save no longer keeps the colony before it in memory.",
                 OnByDefault: true),
+            new(DestroyedItemMemory, BugFixes, "Release what is gone", "Items that were used up and critters that died no longer stay in memory.",
+                OnByDefault: true),
+            new(DuplicantAtlases, BugFixes, "Duplicants without red boxes", "Duplicants wearing many outfit, hat or mod parts are drawn whole, not with red boxes.",
+                OnByDefault: true),
+            new(CrashBlame, BugFixes, "Blame the mods that caused a crash", "After a crash, the game turns off only the mods that caused it.",
+                "Mods that may have caused it are marked in orange and stay on. In the original, mods that had nothing to do with the crash were often turned off.",
+                OnByDefault: true),
         ];
 
         /// The tweaks in src/OniMoono.GameTweaks (named here: options are read before that assembly is loaded).
-        public static readonly string[] Typed = ["off-screen-conveyors", "fast-save-type-checks", "fast-anim-cleanup", "fast-sublimation", "fast-anim-events", "fast-symbol-overrides", "fast-jobs", "fast-offset-tables", InstantReachability, "off-world-fallers", "fast-partitioner-cleanup", "fast-partitioner-events", "fast-conduit-sorts", "fast-anim-batches", "fast-conveyor-paths", "brain-rate", "critter-needs-first", SimStepPace, LowFpsTiming, "path-probe-repair", "fast-load-screen", "fix-load-screen-clicks", "fast-smi-lookups", "fast-save-roots", "trim-anim-lists", SoundPiles, TimelapseSnapshots, TableScroll, SlotQuarantine, FetchByCell, SharedDuplicates, LazyTableRefresh, "fast-table-rows", CompactReports, CompactReportEntries, FastPipeRebuilds, "fast-overlay-removals", "direct-rail-bridges", OldColonyMemory, "fast-anim-frames", "fast-conveyor-steps"];
+        public static readonly string[] Typed = ["off-screen-conveyors", "fast-save-type-checks", "fast-anim-cleanup", "fast-sublimation", "fast-anim-events", "fast-symbol-overrides", "fast-jobs", "fast-offset-tables", InstantReachability, "off-world-fallers", "fast-partitioner-cleanup", "fast-partitioner-events", "fast-conduit-sorts", "fast-anim-batches", "fast-conveyor-paths", "brain-rate", "more-critter-turns", "critter-needs-first", SimStepPace, LowFpsTiming, "path-probe-repair", "fast-load-screen", "fix-load-screen-clicks", "fast-smi-lookups", "fast-save-roots", "trim-anim-lists", SoundPiles, TimelapseSnapshots, TableScroll, SlotQuarantine, FetchByCell, SharedDuplicates, LazyTableRefresh, "fast-table-rows", CompactReports, CompactReportEntries, FastPipeRebuilds, "fast-overlay-removals", "direct-rail-bridges", OldColonyMemory, DestroyedItemMemory, DuplicantAtlases, "fast-anim-frames", "fast-conveyor-steps", "fast-crowding-checks", "fast-food-search", "fast-closest-items", "fast-arm-batches", "fast-errands-tab", "cull-anim-batches", CrashBlame, KeepModsAfterCrash];
 
         /// Guarded patches of the game that are no Moono Tweaks row and always install, checked as
         /// every tweak is: skip-own-workshop-item (OniMoono.GameTweaks.OwnWorkshopItem),
         /// wait-timelapse-writes (OniMoono.GameTweaks.TimelapseWrites), the sim-data-check
         /// diagnostic (OniMoono.GameTweaks.SimDataCheck, #91), defer-failed-load-shutdown
         /// (OniMoono.GameTweaks.FailedLoadShutdown, #150), failed-load-dialog
-        /// (OniMoono.GameTweaks.FailedLoadDialog, #150) and no-repeat-scene-gc
-        /// (OniMoono.GameTweaks.SceneChangeGc, #192).
-        public static readonly string[] AlwaysOn = ["skip-own-workshop-item", "wait-timelapse-writes", "sim-data-check", "defer-failed-load-shutdown", "failed-load-dialog", "no-repeat-scene-gc", "native-window-resolution-prefs"];
+        /// (OniMoono.GameTweaks.FailedLoadDialog, #150), no-repeat-scene-gc
+        /// (OniMoono.GameTweaks.SceneChangeGc, #192), pump-during-loads
+        /// (OniMoono.GameTweaks.LoadPump) and sound-fallback (OniMoono.GameTweaks.SoundFallback, #219).
+        public static readonly string[] AlwaysOn = ["skip-own-workshop-item", "wait-timelapse-writes", "sim-data-check", "defer-failed-load-shutdown", "failed-load-dialog", "no-repeat-scene-gc", LoadPump, SoundFallback];
+
+        /// sound-fallback (OniMoono.GameTweaks.SoundFallback): the game starts without sound when
+        /// FMOD can't open the sound device (#219).
+        public const string SoundFallback = "sound-fallback";
+
+        /// pump-during-loads (OniMoono.GameTweaks.LoadPump): the window's messages while the
+        /// game's serializer reads a save.
+        public const string LoadPump = "pump-during-loads";
 
         /// Guarded patches of the game that are no row and install only with a setting:
         /// verified-mod-updates (OniMoono.GameTweaks.VerifiedModUpdates) with the launcher on and
-        /// Update before Play ticked (UpdateGate).
+        /// Updates set to Before Play (UpdateGate).
         public const string VerifiedModUpdates = "verified-mod-updates";
         /// load-save-at-start (OniMoono.GameTweaks.LoadSaveAtStart): with `--load-save PATH`.
         public const string LoadSaveAtStart = "load-save-at-start";
-        public static readonly string[] Gated = [VerifiedModUpdates, LoadSaveAtStart];
+        /// game-data-folder (OniMoono.GameTweaks.GameDataFolder): while the launcher's Game data
+        /// folder isn't the game's default (Launch.DataFolder).
+        public const string GameDataFolder = "game-data-folder";
+        /// mod-safe-mode (OniMoono.GameTweaks.NoModSafeMode): while the row of that name is off.
+        public static readonly string[] Gated = [VerifiedModUpdates, LoadSaveAtStart, GameDataFolder, ModSafeModeRow];
 
         /// verified-mod-updates' gate: the launcher on (it checks and updates the Workshop mods
-        /// before each start) and its Update before Play ticked.
-        public static bool UpdateGate(bool launcherOn, bool? updateModsBeforePlay) => launcherOn && updateModsBeforePlay == true;
+        /// before each start) and its Updates set to Before Play (ModHolds).
+        public static bool UpdateGate(bool launcherOn, bool beforePlay) => launcherOn && beforePlay;
 
         /// Every `--game-tweak` name, in the screen's order.
         public static readonly string[] All = Rows.Where(r => r.IsTweak).Select(r => r.Id).ToArray();
@@ -304,6 +363,9 @@ namespace OniMoono.Host.GameTweaks
         /// default all the same (OnByDefault).
         public static readonly string[] OffByDefault = Rows.Where(r => r.IsTweak && (r.Group.ChangesGameplay || r.ChangesBehaviour) && !r.OnByDefault).Select(r => r.Id).ToArray();
 
+        /// The tweaks that cost speed: on only by name or on the screen, never by `performance` or `all`.
+        public static readonly string[] CostingSpeed = Rows.Where(r => r.IsTweak && r.CostsSpeed).Select(r => r.Id).ToArray();
+
         /// Tweaks this build no longer has, and the tweak that took each one's place (null: none, the
         /// game fixes it now). A launch option naming one names its replacement instead, or is
         /// ignored, with a line on stderr (Options); a settings file's entry is ignored and kept, as
@@ -320,7 +382,8 @@ namespace OniMoono.Host.GameTweaks
         /// about 90 MB on a large colony. fix-dig-marker-memory (the copy a dig marker's material
         /// left at each recheck destroyed) left with U60 766861, whose Diggable.SetDisplayMaterial
         /// sets the shared material only when it changes and destroys the copy it replaces.
-        public static readonly (string Old, string? New)[] Retired = [("fix-endless-sounds", null), ("fix-disease-overlay-crash", null), ("slow-reachability", InstantReachability), ("fmod-stale-handles", null), ("fix-released-sounds", null), ("fmod-quarantine", null), ("fix-dig-marker-memory", null)];
+        /// no-mod-safe-mode is the Mod Safe Mode row turned off (PlayerSettings reads its entry so).
+        public static readonly (string Old, string? New)[] Retired = [("fix-endless-sounds", null), ("fix-disease-overlay-crash", null), ("slow-reachability", InstantReachability), ("fmod-stale-handles", null), ("fix-released-sounds", null), ("fmod-quarantine", null), ("fix-dig-marker-memory", null), ("no-mod-safe-mode", null)];
 
         /// Whether a `--game-tweak` value names a retired tweak, with the value naming its
         /// replacement (with its `-` when the name has one), or null when none took its place.
@@ -338,10 +401,11 @@ namespace OniMoono.Host.GameTweaks
             return false;
         }
 
-        /// A `--game-tweak` value: a tweak's name, `-NAME` (left out of `all` or `exact`, for
-        /// measuring one against the rest), `all`, `exact` (all but ChangingBehaviour) or `none`
+        /// A `--game-tweak` value: a tweak's name, `-NAME` (left out of a set, for measuring one
+        /// against the rest), `performance` (all but CostingSpeed), `all` (its older name, kept
+        /// for launch options that have it), `exact` (all but ChangingBehaviour) or `none`
         /// (no tweak unless one is named, whatever the settings file says: test runs).
-        public static bool IsKnown(string name) => name is "all" or "exact" or "none" || Array.IndexOf(All, name.StartsWith('-') ? name.Substring(1) : name) >= 0;
+        public static bool IsKnown(string name) => name is "performance" or "all" or "exact" or "none" || Array.IndexOf(All, name.StartsWith('-') ? name.Substring(1) : name) >= 0;
 
         /// A row's gain as its tooltip shows it (the screen styles it), with the gain it comes
         /// from: the row's own, capitalized, or its group's ("Saving together: ..."); null for none.

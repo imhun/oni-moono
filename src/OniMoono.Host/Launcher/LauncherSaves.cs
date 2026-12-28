@@ -31,17 +31,17 @@ namespace OniMoono.Host.Launcher
         List<LoadColony> loadShown = [];
         LoadList? loadShownOf;
         readonly HashSet<string> loadOpen = new();
-        /// The picker opens this frame: its search takes the typing.
-        bool loadOpening;
 
         List<SaveInfo>? Saves()
         {
             if (saves == null)
             {
                 uint build = m.GameBuild ?? 0;
+                newestPicture = Task.Run(() => SaveFiles.NewestHasPicture(m.C.GameSettings));
                 saves = Task.Run(() =>
                 {
                     var sw = System.Diagnostics.Stopwatch.StartNew();
+                    LauncherTrace.Slow();
                     var all = SaveFiles.All(m.C.GameSettings);
                     var dlc = SaveFiles.ActiveDlc(m.C.DataDir, m.C.GameSettings);
                     var load = new LoadList(all, dlc, build);
@@ -59,6 +59,11 @@ namespace OniMoono.Host.Launcher
             loadList ??= saves.Result.Load;
             return saves.Result.All;
         }
+
+        /// The saves are still being read, and a colony's picture will come with them (told from
+        /// the listing, some ms, begun with the read before the window shows).
+        bool PictureComing => Saves() == null && newestPicture is { } p && (!p.Wait(100) || p.Result);
+        Task<bool>? newestPicture;
 
         SaveInfo? ContinueSave() => Saves() is { } all ? SaveFiles.Continue(all, activeDlc!, m.GameBuild ?? 0) : null;
 
@@ -93,9 +98,24 @@ namespace OniMoono.Host.Launcher
             var pixels = picture == null ? default : thumb ? picture.Thumb : picture.Full;
             var made = (picture == null ? 0 : g.Texture(pixels), pixels.W, pixels.H, now);
             savePictures[(s.Picture, thumb)] = made;
+            if (!thumb && picture != null) litParts[s.Picture] = picture.Lit;
             // (The other size is made from the same decode when it is asked for next.)
             if (savePictures.ContainsKey((s.Picture, !thumb))) savePictureDecodes.Remove(s.Picture);
             return (made.Item1, made.W, made.H);
+        }
+
+        /// Each full picture's part that isn't black (DecodedPicture.Lit), by path.
+        readonly Dictionary<string, Box> litParts = new();
+
+        /// A colony's picture over `b` by its lit part: none of its black edges where it has enough
+        /// else, not enlarged so far that it blurs, and never short of `b`.
+        static Box CoverLit(Box b, int w, int h, Box lit)
+        {
+            float cover = Math.Max(b.W / w, b.H / h);
+            float scale = Math.Clamp(Math.Max(b.W / lit.W, b.H / lit.H), cover, Math.Max(cover, 2.4f));
+            // (Its middle a little high: the page's color comes up from below.)
+            float x = b.X + b.W / 2 - (lit.X + lit.W / 2) * scale, y = b.Y + b.H * 0.42f - (lit.Y + lit.H / 2) * scale;
+            return new Box(Math.Clamp(x, b.Right - w * scale, b.X), Math.Clamp(y, b.Bottom - h * scale, b.Y), w * scale, h * scale);
         }
 
         /// After a frame: decodes no row asked for since they began (scrolled past) are dropped,
@@ -163,6 +183,41 @@ namespace OniMoono.Host.Launcher
             return card.Bottom;
         }
 
+        /// Continue's colony as the page's picture: from the page's top, as wide as the page, fading
+        /// into it, with its name and its line on the faded part. Only a picture: Continue is a button.
+        /// The y under it.
+        float ColonyHero(Box main, SaveInfo s, int cards)
+        {
+            var t = g.T;
+            float bottom = HeroBottom(cards);
+            var hero = new Box(main.X, Top, main.W, bottom - Top);
+            float x = main.X + 36, right = main.Right - 36, nameY = bottom - 74;
+            if (SavePicture(s, thumb: false) is { Texture: not 0 } p)
+            {
+                g.PushClip(hero);
+                // (It fades in once it is read; at once where the system asks for less motion.)
+                if (heroShown != s.Picture && !capturing) ui.Animate("hero:" + s.Picture, 0);
+                heroShown = s.Picture;
+                g.Picture(p.Texture, CoverLit(hero, p.W, p.H, litParts.GetValueOrDefault(s.Picture!, new Box(0, 0, p.W, p.H))), capturing ? 1 : ui.Animate("hero:" + s.Picture, 1, 260));
+                g.PopClip();
+            }
+            // The page's color over it, whole where the text starts.
+            var fade = new Box(hero.X, hero.Y + hero.H * 0.3f, hero.W, hero.H * 0.7f + 1);
+            g.FadeDown(fade, t.Window, Math.Clamp((nameY - 8 - fade.Y) / fade.H, 0.1f, 1f));
+            float tw = right - x;
+            ui.CutText("sel:play-heading", ColonyName(s), tw, x, nameY, Face.SemiBold, 34, t.Text);
+            ui.CutText("sel:play-save", SaveLine(s) + (s.AutoSave ? " · " + L("AUTOSAVE") : ""), tw, x, nameY + 44, Face.Regular, 14, t.Text2);
+            ForgetSavePictures();
+            return bottom;
+        }
+
+        /// The picture's bottom. What the page keeps under it: Play's row, its cards and the version
+        /// line. Room for two cards from the start, so the page stays put when a check's card comes.
+        float HeroBottom(int cards) => Math.Clamp(height - 156 - 74 * Math.Max(2, cards), 200, 720);
+
+        /// The colony picture the page last drew (its fade-in runs once a picture).
+        string? heroShown;
+
         const float ColonyRowH = 76, SaveRowH = 36;
 
         /// The colony picker: a search by colony name (it has the typing as the picker opens),
@@ -175,8 +230,7 @@ namespace OniMoono.Host.Launcher
             var t = g.T;
             g.Fill(new Box(0, 0, width, height), Rgba.Hex(0x000000, t.Dark ? 0.55f : 0.35f));
             float dw = Math.Min(640, width - 80), dh = Math.Min(620, height - 80);
-            var d = new Box((width - dw) / 2 + SidebarWidth / 2 - 40, (height - dh) / 2, dw, dh);
-            if (d.X < 40) d = d with { X = 40 };
+            var d = new Box((width - dw) / 2, (height - dh) / 2, dw, dh);
             g.Frame(d, t.Border, t.Window, 12);
             float x = d.X + 24, y = d.Y + 22, w = d.W - 48;
             ui.SelectableText("sel:load-heading", L("LOAD_TITLE"), x, y, Face.SemiBold, 20, t.Text);
@@ -193,7 +247,6 @@ namespace OniMoono.Host.Launcher
                 ui.SelectableText("sel:load-count", count, x + w - cw, y + 6, Face.Regular, 13, t.Muted);
             }
             y += 42;
-            if (loadOpening) { ui.FocusField("load-search"); loadOpening = false; }
             // Escape: the search's text first (as the Mods page's search clears it), then the dialog.
             bool clearsSearch = ui.Focus == "load-search" && loadSearch.Length > 0;
             ui.Field("load-search", new Box(x, y, w, 38), ref loadSearch, L("SEARCH_COLONIES"), out _, search: true);
@@ -206,7 +259,7 @@ namespace OniMoono.Host.Launcher
             else if (loadList.Colonies.Count == 0) ui.SelectableText("sel:load-empty", L("NO_SAVES"), x, y, Face.Regular, 14, t.Muted);
             else ColonyList(loadList, view, x, w);
             float closeW = ui.Width(L("CLOSE"), 90);
-            if (ui.Button("load-close", new Box(d.Right - 24 - closeW, footer + 14, closeW, 36), L("CLOSE"), Ui.ButtonKind.Quiet) || ui.Key(Sdl.KeyEscape) && !clearsSearch)
+            if (ui.Button("load-close", new Box(d.Right - 24 - closeW, footer + 14, closeW, 36), L("CLOSE"), Ui.ButtonKind.Quiet) || ui.Key(Sdl.KeyEscape) && !clearsSearch || ui.Backdrop(d))
             {
                 loadPicker = false;
                 loadSearch = "";
@@ -234,7 +287,7 @@ namespace OniMoono.Host.Launcher
             }
             if (loadShown.Count == 0)
             {
-                ui.SelectableText("sel:load-none", $"No colony is named like “{q}”.", x, view.Y, Face.Regular, 14, t.Muted, w);
+                ui.SelectableText("sel:load-none", L("NO_COLONY_NAMED", q), x, view.Y, Face.Regular, 14, t.Muted, w);
                 return;
             }
             float content = 8;
@@ -244,6 +297,7 @@ namespace OniMoono.Host.Launcher
             g.PushClip(view);
             // A tree for screen readers: the colonies, their saves under them while open.
             ui.Group("load-tree", AxRole.Tree, view);
+            ui.Named("load", () => loadShown.Select(c => (c.Id, c.Name)));
             // The keyboard's row, when it is one of the picker's (drawn or not).
             (LoadColony C, int Save)? focus = ui.KeyFocus != null && list.Rows.TryGetValue(ui.KeyFocus, out var f) ? f : null;
             // The last focusable row above the view (registered before the first one drawn), and

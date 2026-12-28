@@ -44,6 +44,9 @@ namespace OniMoono.Host
         /// The sandbox's launcher in a test run: true leaves the run home's grant out (the
         /// sandbox checks' case of Moono's own folders, which the run home holds).
         public static Func<bool>? SandboxRunHomeLeftOut;
+        /// The Windows sandbox's launcher in a test run: the capabilities the game gets, from the
+        /// level's (#219's check: a sound device the sandbox can't open).
+        public static Func<string[], string[]>? SandboxCapabilities;
         /// The sandbox's launcher in a test run (ONI_MOONO_SANDBOX_NO_OPEN=1): a page or folder the
         /// game asked for, checked and not shown.
         public static Action<string>? SandboxNotShown;
@@ -67,6 +70,23 @@ namespace OniMoono.Host
         /// A mod assembly about to load (ModAccess): the image the hooks load in its place
         /// (the e2e tunnel's OniMcp, TestTunnelHttp), or null for the usual load.
         public static Func<string, byte[]?>? ModImage;
+        /// The Steam broker, before each call the game sends (SteamBrokerCore.Handle): why the
+        /// test refuses that export (the real-Steam check's list, TestSteamRefuse), or null to go on.
+        public static Func<string, string?>? SteamRefused;
+        /// The sandbox's launcher on Windows, for each pointer event of its window as it goes to the
+        /// game: a button (its GLFW number and action, the pointer's place left as it was) or the
+        /// pointer's place (u and v, 0 to 1 of the window from its top left; button -1).
+        public static Action<int, int, double, double>? SandboxPointer;
+        /// The sandboxed game, before each camera picture goes to the launcher (CameraHandOver): a
+        /// late handover (ONI_TEST_CAMERA_HANDOVER_DELAY, TestCameraLoad).
+        public static Action? CameraHandingOver;
+        /// The sandbox's launcher, before it takes each key, button, wheel and pointer event of its
+        /// window: input handled late (ONI_TEST_CAMERA_INPUT_DELAY, TestCameraLoad).
+        public static Action? SandboxInputTaking;
+        /// On Windows, the game's process: true has Windows' device-change notices taken as
+        /// refused for FMOD (ONI_TEST_SOUND_NOTICES_REFUSED=1, #227's case outside the sandbox),
+        /// as the sound device check and FMOD's wrapped enumerator see them.
+        public static bool SoundNoticesRefused;
 #pragma warning restore CS0649
 
         /// Loads the hooks when their assembly is beside the player, and lets them register.

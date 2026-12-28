@@ -112,6 +112,8 @@ namespace OniMoono.Host.Launcher
 
         public RemoteState? StateOf(ModRow row) => row.Source != null && remote.TryGetValue(row.Source.Key, out var s) ? s : null;
         public LocalChange? ChangeOf(ModRow row) => changes.GetValueOrDefault(InstalledMod.KeyOf(row.Entry));
+        /// Every update and roll back, by the mod's key (ended ones too).
+        public IReadOnlyDictionary<string, LocalChange> Changes => changes;
         public bool Busy => running.Any(t => !t.IsCompleted);
 
         // ----- Check for updates -----
@@ -351,12 +353,7 @@ namespace OniMoono.Host.Launcher
                     var path = Versions.RecordsPath;
                     var all = ModHistory.Read(path);
                     if (!all.TryGetValue(key, out var history)) all[key] = history = new InstalledMod { Key = key };
-                    Versions.KeepCurrent(history, folder);
-                    // (KeepCurrent may have dropped nothing of the one rolled back to: it is the
-                    // second newest at most, inside Keep.)
-                    if (ModVersions.Swap(folder, zip, "", carryOver: true) is { } why) throw new IOException(why);
-                    history.Kept.RemoveAll(k => k.Sha256 == kept.Sha256);
-                    TryDelete(zip);
+                    if (Versions.SwapKept(history, folder, kept) is { } why) throw new IOException(why);
                     (history.Version, history.MinBuild, history.Installed, history.Sha256) = (kept.Version, kept.MinBuild, ModHistory.Now(), kept.Sha256);
                     if (kept.Source.Length > 0) history.Source = kept.Source;
                     history.RolledBack = workshop;
@@ -373,6 +370,22 @@ namespace OniMoono.Host.Launcher
                     log($"launcher: {title} couldn't roll back: {e.Message}");
                 }
             }));
+        }
+
+        /// A kept copy deleted: its zip and its entry in the history. Null, or why not.
+        public string? DeleteKept(ModRow row, KeptVersion kept)
+        {
+            var key = InstalledMod.KeyOf(row.Entry);
+            if (ChangeOf(row) is { Active: true }) return null;
+            if (Versions.DeleteKept(key, kept.Sha256) is { } problem)
+            {
+                log($"launcher: {row.Name}'s kept copy {kept.Version} ({kept.Sha256[..12]}) couldn't be deleted: {problem}");
+                return problem;
+            }
+            log($"launcher: deleted {row.Name}'s kept copy {kept.Version} ({kept.Sha256[..12]})");
+            // (Tick reads the list again once a task has ended.)
+            running.Add(Task.CompletedTask);
+            return null;
         }
 
         static void TryDelete(string path)

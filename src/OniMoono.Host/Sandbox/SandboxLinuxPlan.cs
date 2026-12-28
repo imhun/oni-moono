@@ -39,10 +39,12 @@ namespace OniMoono.Host.Sandbox
 
         /// The system's read-only folders: libraries, configuration, drivers, the kernel's views.
         /// None of them holds the user's own files. (`/etc` is the system's; the user's secrets
-        /// are in their home, which the sandbox doesn't read.)
+        /// are in their home, which the sandbox doesn't read.) `/.host-etc` is the system's own
+        /// `/etc` in NixOS's Steam environment, whose `/etc` links into it (the certificates, the
+        /// name servers, the user list).
         public static readonly string[] SystemFolders =
         [
-            "/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/opt", "/sys", "/proc", "/nix/store", "/gnu/store",
+            "/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/.host-etc", "/opt", "/sys", "/proc", "/nix/store", "/gnu/store",
             "/run/host", "/run/pressure-vessel", "/var/pressure-vessel", "/run/opengl-driver", "/run/opengl-driver-32", "/run/current-system", "/run/udev",
             "/run/systemd/resolve", "/var/cache/fontconfig", "/var/cache/libx11", "/var/lib/alsa", "/var/lib/dbus/machine-id",
         ];
@@ -166,17 +168,23 @@ namespace OniMoono.Host.Sandbox
             // The sound server: PulseAudio's (or PipeWire's for it), named or in the runtime
             // folder, through the launcher's filter (SandboxSoundFilter), never its own sockets:
             // any client of PulseAudio, pipewire-pulse or PipeWire can have the server load a
-            // library it names. PipeWire's own (pipewire-0) isn't shared at all.
+            // library it names. PipeWire's own (pipewire-0) isn't shared at all. A PULSE_SERVER
+            // that is set is the only place looked, as PulseAudio's clients do: one naming no
+            // server (the test players' mute) leaves the game without sound, not on the
+            // runtime folder's server.
             var pulse = new List<string>();
-            foreach (var server in (i.Env("PULSE_SERVER") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            var named = (i.Env("PULSE_SERVER") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var server in named)
                 if (server.StartsWith("unix:/", StringComparison.Ordinal)) pulse.Add(server[5..]);
             string? pipewire = null;
             if (i.Env("XDG_RUNTIME_DIR") is { Length: > 0 } runtime)
             {
-                pulse.Add(Path.Combine(runtime, "pulse", "native"));
+                if (named.Length == 0) pulse.Add(Path.Combine(runtime, "pulse", "native"));
                 pipewire = Path.Combine(runtime, "pipewire-0");
             }
             p.SoundServer = pulse.FirstOrDefault(i.Exists);
+            if (p.SoundServer == null && named.Length > 0)
+                p.Log.Add($"sandbox: sound: PULSE_SERVER ({string.Join(' ', named)}) names no server the game can reach, so the game has no sound");
             if (p.SoundServer != null && i.SoundFilter != null)
             {
                 p.SoundFilter = i.SoundFilter;

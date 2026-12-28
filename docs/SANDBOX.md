@@ -34,8 +34,10 @@ of reach (see [What still gets through](#what-still-gets-through)).
 
 The game can:
 
-- read and write its own folders: `Documents\Klei\OxygenNotIncluded` (saves, mods, settings) and
-  `AppData\LocalLow\Klei\Oxygen Not Included` (Player.log, Moono's settings);
+- read and write its own folders: `Documents\Klei\OxygenNotIncluded` (saves, mods, settings; the
+  launcher's [Game data folder](LAUNCHER.md#the-game-data-folder) when another is chosen) and
+  `AppData\LocalLow\Klei\Oxygen Not Included` (Player.log, Moono's settings); and the log named
+  with `--log`, that file alone (#234; on macOS the folder it is in);
 - read and write its PlayerPrefs (`HKEY_CURRENT_USER\Software\Klei\Oxygen Not Included`);
 - read Moono's player, the game's files and the Workshop's downloads;
 - read what every LPAC process reads: Program Files, Windows, the GPU drivers;
@@ -68,10 +70,11 @@ Stated plainly, so it can be weighed:
 
 - **Public Steamworks calls, by design.** The game is connected to the user's Steam through the
   broker (see [Steam](#steam)), and the calls the table forwards reach it: a mod can read the
-  friends list and persona names, set rich presence, make friends-only lobbies, join any lobby (other
-  players' public ones too), send data to lobby members, and subscribe to Workshop items
-  (rate-limited and logged). So a mod can send what the game can read to anyone in a lobby it
-  joined. Each is
+  friends list and persona names, set rich presence, make friends-only lobbies, join a lobby a
+  friend is in or invited the player to (any lobby with `"steamPublicLobbies": true`), send data
+  to lobby members, and subscribe to Workshop items (rate-limited and logged). So a mod can send
+  what the game can read to anyone in a lobby it joined: by default, the player's friends and
+  whoever is in their lobbies. Each is
   checked as [Steam](#steam) lists. `GetLaunchCommandLine` is forwarded: a mod can read the
   command line Steam started the game with (a friend's join string among it). ISteamHTTP, the
   HTML surface, Cloud files, uploads' creation and every Steam call the table doesn't list are
@@ -141,6 +144,12 @@ It can't reach Steam from the container, but its code runs there; keeping it out
   unreachable host does, and is logged.
 - At Standard and Strict: mods that open raw sockets (not HTTP through .NET): refused. At Relaxed
   they work.
+- Mods' direct-IP and LAN multiplayer (ONI Together's LAN mode and its Riptide transport, for
+  example): turn the sandbox off. At Relaxed a client reaches a host on a public address but not
+  one on the local network (on macOS, both); hosting doesn't work sandboxed.
+- Workshop subscriptions: at most 10 a minute, subscribing and unsubscribing together. A mod that
+  subscribes to more at once (a multiplayer mod fetching the host's mods, for example) gets the
+  rest refused, and logged.
 - Remote Play: not measured. Steam's overlay works, through the launcher (see [How the game is
   shown](#how-the-game-is-shown)). Steam Input runs in the broker, outside the sandbox, and its
   state reaches the game through the broker; not measured with a controller yet.
@@ -297,27 +306,26 @@ game is changed there before the next Play.
   start once.
 
 When the sandbox can't be set up (a folder whose permissions Moono can't change, for example),
-the launcher says why and asks whether to turn it off and start the game without it. No starts
-nothing. It never falls back to an unsandboxed start by itself: the player chose the sandbox to
-be safe, and a silent fallback would take that away. The question (a Windows message box; zenity
+a message with an OK button says why, and the game doesn't start: to play without the sandbox, the
+player turns it off in the launcher. It never falls back to an unsandboxed start by itself: the
+player chose the sandbox to be safe. The message (a Windows message box; zenity
 or kdialog on Linux, a dialog on macOS) is in the player's language with the English text from
 Moono's program below it, so a translation can't change what it says: the language is a code
-from the game's settings, read only as a `.po` in Moono's own `translations` folder. When
-programs or mods in the mods folder changed since the last sandboxed start, it lists them and
-says plainly that they will run without the sandbox (see
-[Mods written in the sandbox](#mods-written-in-the-sandbox)). The setup runs after the launcher's
-window closed, so the question is a dialog of its own.
+from the game's settings, read only as a `.po` in Moono's own `translations` folder. The setup runs
+after the launcher's window closed, so the message is a dialog of its own. When the cause is none
+of those Moono knows how to fix, the crash window opens in place of the message, with the log to
+report (ARCHITECTURE §7, "The crash window").
 
 **Drives without permissions.** A folder the sandbox needs (Moono's, the game's, the Workshop's,
-`Documents\Klei\OxygenNotIncluded`, LocalLow's, the policy's) on a drive whose file system keeps
+`Documents\Klei\OxygenNotIncluded` or the launcher's Game data folder, LocalLow's, the policy's) on a drive whose file system keeps
 no Windows permissions (exFAT, FAT32: the volume's flags lack `FILE_PERSISTENT_ACLS`) is such a
 failure, found before anything is granted. There is no access list to grant on there, and none to
-keep the game from the rest of that drive. The question gives the reason in the player's
+keep the game from the rest of that drive. The message gives the reason in the player's
 language: "D:\SteamLibrary\steamapps\common\OxygenNotIncluded is on a drive with the exFAT file
 system, which doesn't support Windows permissions, so the sandbox can't be used with it. To use
 the sandbox, move it to an NTFS drive." The volume is the one the folder's handle leads to, past
-junctions and mounted folders. Test runs (`ONI_HOST_NO_DIALOG=1`) write the question's text to
-standard error and answer No.
+junctions and mounted folders. Test runs (`ONI_HOST_NO_DIALOG=1`) write the message's text to
+standard error.
 
 **Files that don't take the folder's grant.** The grant on the game's folder (and Moono's player
 folder) reaches what they hold through Windows' inheritance, which misses two kinds of file:
@@ -351,7 +359,7 @@ sandbox: …`) and granted:
 
 Then it checks again, and gives what is still not readable a grant of its own. A file still not
 readable then (Windows refused the change: its permissions don't let the player's account
-change them) is a setup failure, with the question in the
+change them) is a setup failure, with the message in the
 player's language: "D:\SteamLibrary\steamapps\common\OxygenNotIncluded\OxygenNotIncluded_Data\Managed\0Harmony.dll
 can't be shared with the sandbox: its permissions don't follow those of its folder, and Windows
 didn't let Moono change them. To use the sandbox, reset the permissions of
@@ -407,7 +415,18 @@ save was whole, nothing landed in `cloud_save_files`, and no file was refused.
 to OneDrive or another drive is the one granted, and the game is handed that same path. The
 `local-drive` case runs with the run home's Documents on another drive and passes.
 `Documents\Klei\OxygenNotIncluded` itself can't be a junction or link (a setup failure, see
-[The launcher](#the-launcher)): move or redirect Documents, not the game's folder.
+[The launcher](#the-launcher)): move or redirect Documents, not the game's folder, or choose
+another folder in the launcher's Game data folder.
+
+**The launcher's Game data folder.** When the player moves the game's data out of Documents
+([LAUNCHER.md](LAUNCHER.md#the-game-data-folder)), the grant follows it: the chosen folder gets
+the read and write grant in `Documents\Klei\OxygenNotIncluded`'s place, with the same checks (no
+junction or link, a drive with Windows permissions; the move itself refuses such a target while
+the sandbox is on), and its mods folder is the one the sandbox watches. The choice is read from
+`oni-moono\data-folder.json` in `%LOCALAPPDATA%`, which the sandboxed game can't write, never from
+`settings.json`, which it can: a mod can't point the next start's grant at another folder. The
+folder is always a `Klei\OxygenNotIncluded` folder, so it is never a whole drive or the user's
+folder.
 
 **Links in the game's folders.** A junction or link inside the game's folders that points out of
 them (a colony's `auto_save` moved to another drive) is followed on every system: at each start
@@ -474,8 +493,11 @@ works from the next start once it is added.
   drive, the user's folder, Documents, Desktop, Downloads, AppData): a warning, never a refusal.
 - `steamUnknown`: `refuse` (the default) or `forward`: what the Steam broker does with the Steam
   calls its table doesn't list (see [Steam](#steam)).
-- `steamPublicLobbies`: `false` (the default) makes a public Steam lobby a mod creates
-  friends-only; `true` allows public ones. Joining other players' lobbies isn't affected.
+- `steamPublicLobbies`: public multiplayer lobbies: lobby browsers, and joining players who
+  aren't friends. `false` (the default) makes a public Steam lobby a mod creates
+  friends-only, and the game joins only lobbies a friend is in or the player was invited to (see
+  the Lobbies check in [Steam](#steam)). `true` allows public lobbies and joining any lobby, as
+  ONI Together's lobby browser and OniOnline's room list need.
 
 Always allowed: Moono's own update check
 (`https://api.github.com/repos/tigin-backwards/oni-moono/releases`), a GET or HEAD of that URL
@@ -674,8 +696,7 @@ enable a mod in `mods.json`, and it runs without the sandbox later. The launcher
   the mods folder: added: Local\X\X.dll (it runs without the sandbox: ...)`, and keeps the run's
   changes in `%LOCALAPPDATA%\oni-moono\sandbox\mods-pending.json` until the player says yes to
   a looser level: each run's are added, so a later run's record doesn't hide them;
-- in each question that lowers the level (a looser level chosen in the launcher, the start
-  without the sandbox after a failed setup), lists the changes kept from sandboxed runs, what changed since the last sandboxed
+- in the question before a looser level chosen in the launcher, lists the changes kept from sandboxed runs, what changed since the last sandboxed
   start, and the Workshop items the game subscribed to in the sandbox, and says these will run
   without the sandbox. Mod titles and paths there
   lose control, bidirectional and line separator characters and are cut to 80 and 160
@@ -734,7 +755,7 @@ A red-team review of the sandbox (2026-12) found these, each confirmed by a beni
 |---|---|---|
 | The crash watcher loaded `mscordaccore.dll` from the folder of the `coreclr.dll` the game's loader list named, at medium integrity | Only from Moono's own folder, when the mapped runtime is that folder's | loaded the probe's DLL (integrity 0x2000, not in an app container); not loaded |
 | The watcher used the record's log path, text, save path, WER value and hidden folders | The launcher's values ([The crash watcher](#the-crash-watcher)) | appended the probe's line to a file outside; nothing appended, the text kept in the watcher's line |
-| A `SelectedLanguageCode` naming a path read any `.po` as the sandbox question's text | Codes only, from Moono's folder; English shown too | the question's text from the game's folder; English |
+| A `SelectedLanguageCode` naming a path read any `.po` as the sandbox message's text | Codes only, from Moono's folder; English shown too | the message's text from the game's folder; English |
 | The container could make a server instance of the launcher's pipe | `0x12019b`, first instance | created; refused (error 5) |
 | A mod could leave programs in the mods folder for later runs outside the sandbox | Recorded and named ([Mods written in the sandbox](#mods-written-in-the-sandbox)) | not named; named |
 | The versioned install could install from the game's copy of the item | Never from a folder the game writes | (unit test) |
@@ -870,7 +891,8 @@ the game's folder, the installed version) and the settings, before the log opens
 
 Why the capabilities: `registryRead` for time zones and Vulkan's driver lookup; `lpacCom` for
 COM, which the sound uses; `lpacMedia` and `lpacServicesManagement` for the sound device's
-change notices, without which FMOD doesn't start; `lpacAppExperience` for the window's visual
+change notices, without which FMOD doesn't start (since #219 the game then starts, sound
+included when the device opens: [sound-fallback](tweaks/sound-fallback.md)); `lpacAppExperience` for the window's visual
 style (below), which also lets the game reach Text Services Framework (IMEs). At Relaxed, `internetClient` for the internet
 and `lpacIdentityServices` for TLS in the game (without it Windows' TLS, SChannel, doesn't load:
 "the requested security package does not exist").
@@ -888,8 +910,9 @@ rest are made at each start and taken back when the game ends.
 | Moono's player folder | read and run, inherited | the executable, runtime and Moono's assemblies |
 | the game's folder | read and run, inherited | the game's files (none when every LPAC process reads it: Program Files) |
 | the Workshop's downloads (`steamapps\workshop\content\457140`) | read and run, inherited | subscribed mods (none when every LPAC process reads it and each item's folder: an item's folder can lack the entry for them) |
-| `Documents\Klei\OxygenNotIncluded` | modify, inherited | saves, mods, `kplayerprefs.yaml` |
+| `Documents\Klei\OxygenNotIncluded` (or the launcher's Game data folder) | modify, inherited | saves, mods, `kplayerprefs.yaml` |
 | `AppData\LocalLow\Klei\Oxygen Not Included` | modify, inherited | Player.log, Moono's settings |
+| `--log`'s file, outside the folders above | modify | the log |
 | the policy's folders | read and run, or modify | the player's choice |
 | `HKEY_CURRENT_USER` itself | read its permissions | opening any key under it opens it first |
 | `HKCU\Software\Klei\Oxygen Not Included` (made first) | full | PlayerPrefs |
@@ -973,10 +996,10 @@ export is one of four, from a reviewed table, `src/OniMoono.Host/Sandbox/Steam/s
 
 | Class | What happens | How many |
 |---|---|---|
-| `forward` | the broker calls Valve's export: read-only lookups, lobby reads, rich presence cleared… | 58 |
-| `check` | the broker checks the call first (below), then calls it | 57 |
-| `local` | answered in the game: the pipe and user handles, interface lookups, callbacks, Steam Input's per-frame state, received network messages, Steam's state at start | 57 |
-| `refuse` | never called: zero (false, null, no handle), and a `steam` block naming the export and the mod | 179 listed, and every export not listed: 758 in all |
+| `forward` | the broker calls Valve's export: read-only lookups, lobby reads, rich presence cleared… | 59 |
+| `check` | the broker checks the call first (below), then calls it | 61 |
+| `local` | answered in the game: the pipe and user handles, interface lookups, callbacks, Steam Input's per-frame state, received network messages, Steam's state at start | 58 |
+| `refuse` | never called: zero (false, null, no handle), and a `steam` block naming the export and the mod | 179 listed, and every export not listed: 752 in all |
 
 The table, one line an export:
 
@@ -986,7 +1009,7 @@ The table, one line an export:
 "SteamAPI_ISteamUserStats_ResetAllStats": ["refuse", "Klei's debug reset only; a mod could wipe the player's achievements"],
 ```
 
-and `callbacks`, the callback IDs the broker passes to the game (32: the ones the game and mods
+and `callbacks`, the callback IDs the broker passes to the game (35: the ones the game and mods
 register, and Steam's connection, overlay and Steam Input notices). Callbacks not listed (Steam's
 internal ones, HTTP's, authentication tickets', relay status) are dropped; a call's result passes
 when the call was the game's.
@@ -1051,14 +1074,23 @@ release player ignores it and logs that it did.
   refused.
 - Handles the game made: Workshop queries (`CreateQueryUGCDetailsRequest`, at most 1,000 items),
   the files of the items they found (`UGCDownload`, `UGCDownloadToLocation`), the files Steam
-  downloaded (`UGCRead`), its listen sockets, poll groups and connections.
-- Peers: peer-to-peer packets and connections only to members of a lobby the game is in; packet
-  sizes and channels capped; the relay can't be turned off (it hides the player's address);
+  downloaded (`UGCRead`), its listen sockets, poll groups and connections. A connection arriving
+  on one of its listen sockets it may read, put in a poll group or close before accepting it.
+- Peers: peer-to-peer packets, connections and ISteamNetworkingMessages' sessions and messages
+  only with members of a lobby the game is in; packet and message sizes and P2P channels capped
+  (messages are read on at most 64 channels); the relay can't be turned off (it hides the player's address);
   connection options from a short list (no callbacks).
 - Lobbies: only friends-only, private or invisible ones (a public one is made friends-only unless
   the policy's `"steamPublicLobbies": true`); data and settings only on a lobby the game is in
   (owns, for its type, limit and joinability), within Steam's key and value limits; invites to
-  friends. Joining a lobby isn't limited.
+  friends. Joining (`JoinLobby`) only a lobby the game made or entered this run, one Steam
+  handed it when the player accepted an invite or joined a friend (`GameLobbyJoinRequested_t`,
+  `GameRichPresenceJoinRequested_t`'s `+connect_lobby ID`), one named by `+connect_lobby ID` on
+  the game's command line, or one a friend is in at the time (their game's lobby); any lobby with
+  the policy's `"steamPublicLobbies": true`. Lobby lists (`RequestLobbyList`) still pass, so a
+  browser shows strangers' lobbies but can't join them. A refused join still gets its answer, a
+  `LobbyEnter_t` that says not allowed, so the mod doesn't wait for one, and a `steam` block
+  naming the mod.
 - Apps: DLC, license and subscription questions only about the game and its DLCs; the content
   marked corrupt once a session; achievements only the game's.
 - Workshop subscriptions: at most 10 a minute, each logged and kept in
@@ -1336,7 +1368,8 @@ among them. A release's player doesn't, so a check by hand needs a test build of
   tables; the table's defaults, the policy's `steamUnknown` and the version gate's refusals; the
   wire and its recounted arrays; every check: paths with folders and links of their own,
   including a folder swapped for a link before the download is moved, query handles, lobby
-  members, lobbies, apps, subscriptions' rate; the callbacks' filter; the ring and the controller
+  members, networking messages, lobbies and each way to join one, the refused join's answer,
+  apps, subscriptions' rate; the callbacks' filter; the ring and the controller
   snapshot), and `SandboxTests` (the access lists, the plan and its grant list, the revoke, the
   ledger and which grants a start keeps or revokes, the kept grant's check, the folders on drives
   without permissions, files that don't take the folder's grant and their own grants, the policy, its
@@ -1361,7 +1394,7 @@ among them. A release's player doesn't, so a check by hand needs a test build of
   above); files that don't take the folder's grant (`inherit`: the game copied into the job's
   stage, a protected `Assembly-CSharp-firstpass.dll` granted on its own, an `Assembly-CSharp.dll`
   moved in from a sibling folder after the first start found though the kept grant's check passed,
-  and one whose permissions the user may not change stopping the start with the question);
+  and one whose permissions the user may not change stopping the start with the message);
   each case's own grants are revoked at its end, and `--sandbox-revoke` leaves no grant
   and no test profile; the escapes above (`escape`): the crash record pointed outside,
   the runtime's data library named by the loader list, a server instance of the launcher's
@@ -1384,6 +1417,8 @@ among them. A release's player doesn't, so a check by hand needs a test build of
 - e2e's sandbox lane: `scripts/e2e.py --sandbox standard SPEC` (Linux; Windows through
   `scripts/e2e-windows/run.py`) runs ours in the sandbox, compared with the original as usual
   ([The e2e tunnel](#the-e2e-tunnel), [tests/e2e/README.md](../tests/e2e/README.md#the-sandbox-lane)).
+  Mod specs and `scripts/mod-sweep.py` run ours there at `standard` by default (`--sandbox off`
+  runs them outside it).
 - The preferences' audit: `scripts/sandbox-audit-windows.sh` (through runq, kind windows, about
   10 minutes), the game with `tools/SandboxAudit` outside the sandbox and in it, with the test
   settings of [Preferences and integrations](#preferences-and-integrations); its job folder holds
