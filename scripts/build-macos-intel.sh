@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 在 Intel Mac 上增量构建 Moono，并自动准备可复现的构建依赖。
+# Intel Mac 薄封装：工具与缓存准备后，把实际构建完全交给上游 build.sh 和 setup.sh。
 #
-# 默认只构建当前检出；--update 才 fetch upstream 并 fast-forward。
-# 不修改 Steam 配置，不依赖 Homebrew，不写死用户、仓库或游戏目录。
+# 额外功能仅保留：--update 安全更新、--clean 清理项目内构建缓存、--dry-run、--print-config，
+# Pixi 自动安装、项目内原生依赖缓存、universal Steam 替身校验和 x86_64 AccessKit 后处理。
 set -euo pipefail
 
 usage() {
@@ -19,7 +19,6 @@ Environment:
   ONI_GAME_DIR
   ONI_MOONO_ROOT
   ONI_MOONO_CACHE_DIR
-  ONI_MOONO_OUTPUT_DIR
   ONI_PIXI_HOME
   ONI_PIXI_INSTALL_URL
   ONI_PIXI_VERSION
@@ -32,7 +31,8 @@ die() { printf 'build-macos-intel: %s\n' "$*" >&2; exit 1; }
 
 root="${ONI_MOONO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cache="${ONI_MOONO_CACHE_DIR:-$root/cache/macos-intel}"
-output="${ONI_MOONO_OUTPUT_DIR:-$root/out/macos-intel/player}"
+output="$root/out/player"
+build_script="$root/build.sh"
 pixi_home="${ONI_PIXI_HOME:-$cache/pixi}"
 pixi_manifest="$root/scripts/macos-intel/pixi.toml"
 pixi_lock="$root/scripts/macos-intel/pixi.lock"
@@ -60,7 +60,8 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-[ -f "$root/global.json" ] && [ -d "$root/src/OniMoono.Host" ] || die "$root is not a Moono source checkout"
+[ -f "$root/global.json" ] && [ -d "$root/src/OniMoono.Host" ] \
+    || die "$root is not a Moono source checkout"
 
 normalize_game() {
     local path="$1"
@@ -116,6 +117,8 @@ if [ "$update" -eq 1 ]; then
     git -C "$root" merge --ff-only "$ref" || die "$ref could not be applied as a fast-forward"
 fi
 
+[ -f "$build_script" ] || die "$build_script is missing; update to a source tree that has build.sh"
+
 if [ -n "$game_arg" ]; then
     game=$(normalize_game "$game_arg")
 elif [ -n "${ONI_GAME_DIR:-}" ]; then
@@ -130,6 +133,7 @@ if [ "$print_config" -eq 1 ]; then
     printf 'root=%s\n' "$root"
     printf 'cache=%s\n' "$cache"
     printf 'output=%s\n' "$output"
+    printf 'build_script=%s\n' "$build_script"
     printf 'game=%s\n' "$game"
     printf 'pixi_home=%s\n' "$pixi_home"
     printf 'pixi_manifest=%s\n' "$pixi_manifest"
@@ -139,8 +143,14 @@ fi
 [ "$(uname -s)" = Darwin ] || die "this build needs macOS"
 [ "$(uname -m)" = x86_64 ] || die "this build targets Intel x86_64; this Mac is $(uname -m)"
 
-mkdir -p "$cache" "$output" "$cache/tmp"
+mkdir -p "$cache" "$cache/tmp"
 export TMPDIR="$cache/tmp"
+export ONI_NATIVE_LIBS_CACHE="$cache/native-libs"
+export ONI_NATIVE_SOURCES="$cache/native-sources"
+export DOTNET_CLI_HOME="$cache/dotnet-home"
+export NUGET_PACKAGES="$cache/nuget"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export DOTNET_NOLOGO=1
 
 ensure_pixi() {
     local installer="$cache/pixi-install.sh"
@@ -178,210 +188,42 @@ ensure_pixi_environment() {
 ensure_pixi
 ensure_pixi_environment
 export PATH="$pixi_env/bin:$PATH"
-export CMAKE_PREFIX_PATH="$pixi_env"
-export PKG_CONFIG_PATH="$pixi_env/lib/pkgconfig:$pixi_env/share/pkgconfig"
-export DYLD_FALLBACK_LIBRARY_PATH="$pixi_env/lib:${DYLD_FALLBACK_LIBRARY_PATH:-}"
 
 if [ "$dry_run" -eq 1 ]; then
     say "pixi-env: $pixi_env"
     say "game: $game"
     say "output: $output"
     say "cache: $cache"
-    say "plan: install locked Pixi packages, prepare .NET, build x86_64 natives, publish osx-x64, verify Mach-O"
+    say "build: $build_script"
+    say "plan: prepare project caches, delegate osx-x64 build to upstream build.sh, verify and add Intel AccessKit"
     exit 0
 fi
 
 if [ "$clean" -eq 1 ]; then
     say "clean: $output and generated native libraries"
-    rm -rf "$output" "$cache/native-libs" "$cache/accesskit" "$cache/stamps" "$root/out/native/libs/macos-x86_64"
-    mkdir -p "$output"
+    rm -rf "$output" "$cache/native-libs" "$cache/accesskit" "$root/out/native/libs/macos-x86_64" "$root/out/native-libs"
 fi
 
-command -v xcrun >/dev/null 2>&1 && xcrun --find clang >/dev/null 2>&1 || die "Xcode command-line tools are required (xcode-select --install)"
-for tool in curl git shasum otool lipo file install_name_tool codesign; do
-    command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
-done
+if [ -x "$cache/dotnet/dotnet" ]; then
+    export DOTNET_ROOT="$cache/dotnet"
+    export PATH="$cache/dotnet:$PATH"
+fi
 
-sha256() {
-    shasum -a 256 | awk '{print $1}'
-}
+"$pixi_env/bin/python3" -I "$root/tools/SteamBroker/gen.py" --check > /dev/null \
+    || die "Steam universal stand-in check failed"
 
-digest() {
-    printf '%s\n' "$@" | sha256
-}
+say "build: delegating to $build_script"
+bash "$build_script" --no-menu "$game"
 
-stamp_matches() {
-    local name="$1" want="$2"
-    [ -f "$cache/stamps/$name" ] && [ "$(cat "$cache/stamps/$name")" = "$want" ]
-}
-
-has_rpath() {
-    local file="$1" rpath="$2"
-    otool -l "$file" | awk -v want="$rpath" '
-        /cmd LC_RPATH/ {
-            getline
-            getline
-            if ($1 == "path" && $2 == want) found = 1
-        }
-        END { exit found ? 0 : 1 }
-    '
-}
-
-verify_player_rpath() {
-    has_rpath "$output/OniMoono" @executable_path \
-        || die "$output/OniMoono has no LC_RPATH @executable_path; its launcher cannot find SDL's @rpath dependencies"
-}
-
-ensure_player_rpath() {
-    local player="$output/OniMoono"
-    has_rpath "$player" @executable_path && return
-    say "player: adding @executable_path rpath for SDL"
-    install_name_tool -add_rpath @executable_path "$player" \
-        || die "$player could not take the @executable_path rpath"
-    codesign --force --sign - "$player" >/dev/null 2>&1 \
-        || die "$player could not be signed again after its rpath changed"
-}
-
-write_stamp() {
-    local name="$1" want="$2"
-    mkdir -p "$cache/stamps"
-    printf '%s\n' "$want" > "$cache/stamps/$name"
-}
-
-ensure_dotnet() {
-    local version installer dotnet_dir
-    version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/global.json")
-    [ -n "$version" ] || die "global.json names no SDK version"
-    dotnet_dir="$cache/dotnet"
-    dotnet="$dotnet_dir/dotnet"
-    if ! [ -x "$dotnet" ] || ! "$dotnet" --list-sdks 2>/dev/null | grep -q "^$version "; then
-        installer="$cache/dotnet-install.sh"
-        say "dotnet: installing SDK $version into $dotnet_dir"
-        curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$installer"
-        bash "$installer" --version "$version" --install-dir "$dotnet_dir" --no-path
-    fi
-    [ -x "$dotnet" ] || die ".NET SDK installation failed"
-    export DOTNET_ROOT="$dotnet_dir"
-    export DOTNET_CLI_HOME="$cache/dotnet-home"
-    export NUGET_PACKAGES="$cache/nuget"
-    export DOTNET_CLI_TELEMETRY_OPTOUT=1
-    export DOTNET_NOLOGO=1
-}
-
-ensure_rustup() {
-    export RUSTUP_HOME="$cache/rustup"
-    export CARGO_HOME="$cache/cargo"
-    if ! [ -x "$CARGO_HOME/bin/rustup" ]; then
-        say "rustup: installing into $CARGO_HOME"
-        curl -fsSL https://sh.rustup.rs -o "$cache/rustup-init.sh"
-        RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \
-            sh "$cache/rustup-init.sh" -y --profile minimal --default-toolchain none --no-modify-path
-    fi
-    export PATH="$CARGO_HOME/bin:$PATH"
-}
-
-build_native_libraries() {
-    export ONI_NATIVE_LIBS_CACHE="$cache/native-libs"
-    export ONI_NATIVE_SOURCES="$cache/native-sources"
-    say "native: preparing x86_64 libraries"
-    ARCH=x86_64 "$root/scripts/build-native-libs-unix.sh" macos "$output"
-}
-
-build_accesskit() {
-    local want cached="$cache/accesskit/libaccesskit.dylib"
-    want=$(digest accesskit x86_64 "$(sha256 < "$root/src/OniMoono.NativeLibs/sources.sh")" "$(sha256 < "$root/scripts/build-accesskit.sh")")
-    if stamp_matches accesskit "$want" && [ -f "$cached" ]; then
-        say "native: AccessKit cached"
-        cp "$cached" "$output/libaccesskit.dylib"
-        return
-    fi
-    say "native: building AccessKit x86_64"
-    ensure_rustup
-    export ONI_NATIVE_SOURCES="$cache/native-sources"
-    ARCH=x86_64 "$root/scripts/build-accesskit.sh" macos "$output"
-    mkdir -p "$(dirname "$cached")"
-    cp "$output/libaccesskit.dylib" "$cached"
-    write_stamp accesskit "$want"
-}
-
-build_host() {
-    local game_stage="$cache/game"
-    mkdir -p "$game_stage"
-    ln -sfn "$game/OxygenNotIncluded.app/Contents/Resources/Data" "$game_stage/OxygenNotIncluded_Data"
-    say "host: publishing osx-x64"
-    (cd "$root" && "$dotnet" publish "$root/src/OniMoono.Host" \
-        -c Release -r osx-x64 --self-contained true \
-        -p:OniGameDir="$game_stage" \
-        -p:MoonoTestHooks=false \
-        -o "$output" -v q -nologo)
-}
-
-build_native_host() {
-    local want
-    want=$(digest native-host x86_64 \
-        "$(find "$root/src/OniMoono.NativeHost" -maxdepth 1 -type f -exec shasum -a 256 {} + | sort | sha256)" \
-        "$(shasum -a 256 "$output"/lib*.dylib | sort | sha256)")
-    if stamp_matches native-host "$want" && [ -x "$output/OniMoono" ] && [ -d "$output/OniMoono.app" ]; then
-        say "native: host and app bundle cached"
-        return
-    fi
-    say "native: building host and app bundle"
-    ARCH=x86_64 MOONO_TEST_HOOKS=0 \
-        "$root/scripts/build-native-host-mac.sh" "$output/OniMoono"
-    write_stamp native-host "$want"
-}
-
-build_steam_standin() {
-    local commit="53d17180582752d7d8c9a757742da3a52dfc33d4"
-    local src="$root/cache/steamworks.net" want
-    if [ ! -d "$src/.git" ]; then
-        mkdir -p "$(dirname "$src")"
-        git clone -q https://github.com/rlabrecque/Steamworks.NET "$src"
-    fi
-    if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
-        git -C "$src" fetch -q origin "$commit"
-        git -C "$src" switch -q --detach "$commit"
-    fi
-    want=$(digest steam-standin "$commit" \
-        "$(sha256 < "$root/tools/SteamBroker/gen.py")" \
-        "$(sha256 < "$root/src/ThirdParty/Steamworks.NET/Runtime/autogen/NativeMethods.cs")" \
-        "$(sha256 < "$src/CodeGen/steam/steam_api.json")")
-    if stamp_matches steam-standin "$want" && [ -f "$output/libmoono_steam_api.dylib" ]; then
-        say "steam: universal stand-in cached"
-        return
-    fi
-    say "steam: generating universal stand-in"
-    "$pixi_env/bin/python3" -I "$root/tools/SteamBroker/gen.py"
-    cp "$root/src/OniMoono.Host/Sandbox/Steam/libmoono_steam_api.dylib" "$output/"
-    write_stamp steam-standin "$want"
-}
-
-verify_architectures() {
-    local file archs count=0
-    while IFS= read -r -d '' file; do
-        if file -b "$file" | grep -q 'Mach-O'; then
-            archs=$(lipo -archs "$file" 2>/dev/null || true)
-            case " $archs " in
-                *" x86_64 "*) ;;
-                *) die "$file has no x86_64 slice ($archs)" ;;
-            esac
-            count=$((count + 1))
-        fi
-    done < <(find "$output" -type f -print0)
-    [ "$count" -gt 0 ] || die "no Mach-O files were found in $output"
-    say "verify: $count Mach-O files include x86_64"
-}
-
-ensure_dotnet
-build_native_libraries
-build_accesskit
-build_host
-build_native_host
-ensure_player_rpath
-verify_player_rpath
-build_steam_standin
-verify_architectures
+export RUSTUP_HOME="$cache/rustup"
+export CARGO_HOME="$cache/cargo"
+if [ ! -x "$CARGO_HOME/bin/rustup" ] && ! command -v rustup >/dev/null 2>&1; then
+    say "rustup: installing into $CARGO_HOME"
+    curl -fsSL https://sh.rustup.rs -o "$cache/rustup-init.sh"
+    RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \
+        sh "$cache/rustup-init.sh" -y --profile minimal --default-toolchain none --no-modify-path
+fi
+export PATH="$CARGO_HOME/bin:$PATH"
+ARCH=x86_64 "$root/scripts/build-accesskit.sh" macos "$output"
 
 say "Built: $output"
-say "Steam launch options:"
-printf '"%s" --launcher off -- %%command%%\n' "$output/OniMoono"

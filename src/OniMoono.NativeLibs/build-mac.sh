@@ -3,7 +3,7 @@
 # sources (sources.sh) as scripts/build-native-libs-unix.sh puts them, with Xcode's clang and the
 # CMake named by CMAKE. The stripped, ad hoc signed libraries go to out/, under the names the
 # player asks for. They link the system's libraries and frameworks alone.
-# ARCH=x86_64 builds them for Intel (verification only, docs/research/macos-metal.md §28).
+# ARCH=x86_64 builds them for Intel (docs/research/macos-metal.md §28).
 set -eu
 jobs="${JOBS:-$(sysctl -n hw.ncpu)}"
 here="$(pwd)"

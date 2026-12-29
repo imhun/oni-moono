@@ -70,21 +70,21 @@ class Fixture(unittest.TestCase):
 
 
 class Configuration(Fixture):
-    def test_print_config_uses_repository_relative_defaults(self):
+    def test_print_config_uses_upstream_output_and_build_script(self):
         game = self.steam_game()
         cache = self.root / "cache"
-        output = self.root / "output"
         result = run(
             ["--print-config"],
             self.home,
-            {"ONI_MOONO_CACHE_DIR": str(cache), "ONI_MOONO_OUTPUT_DIR": str(output)},
+            {"ONI_MOONO_CACHE_DIR": str(cache)},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         values = config(result.stdout)
         self.assertEqual(values["root"], helpers.ROOT)
         self.assertEqual(values["cache"], str(cache))
-        self.assertEqual(values["output"], str(output))
+        self.assertEqual(values["output"], os.path.join(helpers.ROOT, "out", "player"))
+        self.assertEqual(values["build_script"], os.path.join(helpers.ROOT, "build.sh"))
         self.assertEqual(values["game"], os.path.realpath(game))
         self.assertEqual(values["pixi_home"], str(cache / "pixi"))
 
@@ -222,6 +222,99 @@ class SafeUpdate(Fixture):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("fast-forward", result.stderr)
+
+
+class BuildDelegation(Fixture):
+    def test_wrapper_runs_upstream_build_script(self):
+        repo = self.root / "repo"
+        (repo / "src/OniMoono.Host").mkdir(parents=True)
+        (repo / "scripts/macos-intel").mkdir(parents=True)
+        (repo / "scripts/macos-intel/pixi.toml").write_text(
+            "[workspace]\nchannels = [\"conda-forge\"]\nplatforms = [\"osx-64\"]\n",
+            encoding="utf-8",
+        )
+        (repo / "scripts/macos-intel/pixi.lock").write_text("", encoding="utf-8")
+        (repo / "global.json").write_text(
+            '{"sdk":{"version":"10.0.405"}}\n',
+            encoding="utf-8",
+        )
+        (repo / "scripts/build-macos-intel.sh").write_bytes(
+            pathlib.Path(SCRIPT).read_bytes()
+        )
+
+        build_log = self.root / "build.log"
+        fake_build = repo / "build.sh"
+        fake_build.write_text(
+            textwrap.dedent(
+                f'''\
+                #!/bin/sh
+                printf '%s\\n' "$@" >> "{build_log}"
+                mkdir -p "{repo}/out/player"
+                printf native > "{repo}/out/player/OniMoono"
+                chmod +x "{repo}/out/player/OniMoono"
+                '''
+            ),
+            encoding="utf-8",
+        )
+        fake_build.chmod(0o755)
+
+        accesskit_log = self.root / "accesskit.log"
+        fake_accesskit = repo / "scripts/build-accesskit.sh"
+        fake_accesskit.parent.mkdir(parents=True, exist_ok=True)
+        fake_accesskit.write_text(
+            textwrap.dedent(
+                f'''\
+                #!/bin/sh
+                printf '%s %s %s\\n' "$1" "$ARCH" "$2" >> "{accesskit_log}"
+                printf accesskit > "$2/libaccesskit.dylib"
+                '''
+            ),
+            encoding="utf-8",
+        )
+        fake_accesskit.chmod(0o755)
+
+        pixi = self.root / "pixi"
+        pixi.write_text(
+            textwrap.dedent(
+                '''\
+                #!/bin/sh
+                previous=
+                for argument in "$@"; do
+                    if [ "$previous" = "--manifest-path" ]; then
+                        mkdir -p "$(dirname "$argument")/.pixi/envs/default/bin"
+                        printf '#!/bin/sh\\nexit 0\\n' > "$(dirname "$argument")/.pixi/envs/default/bin/python3"
+                        chmod +x "$(dirname "$argument")/.pixi/envs/default/bin/python3"
+                    fi
+                    previous=$argument
+                done
+                '''
+            ),
+            encoding="utf-8",
+        )
+        pixi.chmod(0o755)
+        (repo / "tools/SteamBroker").mkdir(parents=True)
+        (repo / "tools/SteamBroker/gen.py").write_text("", encoding="utf-8")
+        game = self.steam_game()
+
+        result = run(
+            ["--game", str(game)],
+            self.home,
+            {
+                "ONI_MOONO_ROOT": str(repo),
+                "ONI_MOONO_CACHE_DIR": str(self.root / "cache"),
+                "PIXI_BIN": str(pixi),
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            build_log.read_text(encoding="utf-8").splitlines(),
+            ["--no-menu", os.path.realpath(game)],
+        )
+        self.assertEqual(
+            accesskit_log.read_text(encoding="utf-8").splitlines(),
+            [f"macos x86_64 {repo}/out/player"],
+        )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup for playing Oxygen Not Included on Moono (Linux, and macOS on Apple Silicon).
+# One-time setup for playing Oxygen Not Included on Moono (Linux, and macOS on Apple Silicon or Intel).
 #
 # Finds the game through Steam's libraries, takes the player beside this script (a release's
 # player/, or out/player that ./build.sh built in a clone of the repository), and prints the
@@ -65,7 +65,15 @@ for arg in "$@"; do
     esac
 done
 
-if [ $mac -eq 1 ]; then platform=osx-arm64.zip; else platform=linux-x64.zip; fi
+if [ $mac -eq 1 ]; then
+    case "$(uname -m)" in
+        arm64) platform=osx-arm64.zip ;;
+        x86_64) platform=osx-x64.zip ;;
+        *) die "on macOS Moono needs an arm64 or x86_64 Mac (this one is $(uname -m))" ;;
+    esac
+else
+    platform=linux-x64.zip
+fi
 if [ $print_game -eq 1 ]; then
     # For build.sh: everything but the game's folder goes to stderr.
     exec 3>&1 1>&2
@@ -82,8 +90,6 @@ fi
 
 [ $print_game -eq 1 ] || say "Moono: Oxygen Not Included on its own engine (unofficial). Setup."
 if [ $mac -eq 1 ]; then
-    # The Mac player is built for Apple Silicon alone (arm64; uname -m says x86_64 under Rosetta too).
-    [ "$(uname -m)" = arm64 ] || die "on macOS Moono needs an Apple Silicon Mac (this one is $(uname -m))"
     [ "$menu" = yes ] && say "On macOS Moono adds no menu entry."
     menu=no
 fi

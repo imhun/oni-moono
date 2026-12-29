@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Moono's player from source (Linux, and macOS on Apple Silicon), then runs setup.sh.
+# Builds Moono's player from source (Linux, and macOS on Apple Silicon or Intel), then runs setup.sh.
 #
 # For a clone of the repository (or GitHub's "Source code" archive); a release has the player
 # built already, and its setup.sh is all it needs. Uses a .NET SDK of the version global.json
@@ -52,7 +52,7 @@ fi
 DOTNET_ROOT="$(dirname "$dotnet")"
 export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
-rid=linux-x64; game_dir=$game
+rid=linux-x64; game_dir=$game; mac_arch=""
 # The Linux player's native libraries are compiled in a container (scripts/build-native-libs-unix.sh).
 if [ $mac -eq 0 ] && [ -z "${ONI_NATIVE_LIBS:-}" ] && ! command -v docker > /dev/null; then
     die "building the Linux player's native libraries needs Docker. Without it, extract a Linux release ($releases) and set ONI_NATIVE_LIBS to its player folder; or play the release itself, which needs no build"
@@ -65,7 +65,12 @@ fi
 if [ $mac -eq 1 ]; then
     # The build reads the game's assemblies from OxygenNotIncluded_Data/Managed, Linux's and
     # Windows' layout: a folder that has the bundle's data folder under that name.
-    rid=osx-arm64; game_dir=$(mktemp -d)
+    case "$(uname -m)" in
+        arm64) mac_arch=arm64; rid=osx-arm64 ;;
+        x86_64) mac_arch=x86_64; rid=osx-x64 ;;
+        *) die "unsupported macOS architecture: $(uname -m)" ;;
+    esac
+    game_dir=$(mktemp -d)
     ln -s "$game/OxygenNotIncluded.app/Contents/Resources/Data" "$game_dir/OxygenNotIncluded_Data"
 fi
 say "Building the player: NuGet packages from nuget.org, then the build (a few minutes the first time)..."
@@ -88,7 +93,7 @@ rm -f "$player"/FacadeGen*
 if [ $mac -eq 1 ]; then
     # The Mac's: built with clang from Xcode's command line tools (xcode-select --install).
     if xcrun --find clang > /dev/null 2>&1; then
-        if ! output=$("$here/scripts/build-native-host-mac.sh" "$player/OniMoono" 2>&1); then
+        if ! output=$(ARCH="$mac_arch" "$here/scripts/build-native-host-mac.sh" "$player/OniMoono" 2>&1); then
             printf '%s\n' "$output" >&2
             die "building OniMoono (src/OniMoono.NativeHost) failed"
         fi

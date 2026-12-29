@@ -7,7 +7,7 @@
 # into the app bundle OniMoono.app beside DEST (for Game Mode, below), with SDL 3 and SDL3_ttf
 # (scripts/build-native-libs-unix.sh, for the crash window) beside DEST when they are not there yet.
 #   scripts/build-native-host-mac.sh DEST/OniMoono
-# ARCH=x86_64 builds the Intel executable (verification only, docs/research/macos-metal.md §28).
+# ARCH=x86_64 builds the Intel executable (docs/research/macos-metal.md §28).
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 dest="$1"
